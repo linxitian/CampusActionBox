@@ -7,6 +7,7 @@ import { improve, solveChecked, Solution } from '../domain/Horizon'
 import { validatePlan } from '../domain/Planner'
 import { requireRule } from '../domain/Rules'
 import { calibrate } from '../domain/Calibration'
+import { ImportStage, ImportStageId, stageLabel } from '../domain/ImportProgress'
 
 export function blankRecord(): DraftRecord {
   const now=Date.now()
@@ -19,6 +20,8 @@ export class ImportFlow {
   vm:Model
   @Trace record:DraftRecord=blankRecord()
   @Trace busy:string=''
+  @Trace stage:ImportStageId|''=''
+  @Trace completedStages:ImportStageId[]=[]
   @Trace error:string=''
   @Trace instruction:string=''
   @Trace highlights:string[]=[]
@@ -47,8 +50,18 @@ export class ImportFlow {
     this.error=''
     this.instruction=''
     this.busy=''
+    this.stage=''
+    this.completedStages=[]
     this.changed=false
     this.highlights=[]
+  }
+
+  private setStage(id:ImportStageId,label?:string):void {
+    if (this.stage && this.stage!=='SAVING' && this.stage!==id && !this.completedStages.includes(this.stage)) {
+      this.completedStages=this.completedStages.concat([this.stage])
+    }
+    this.stage=id
+    this.busy=label ?? stageLabel(id)
   }
 
   input(text:string,images:string[],ref:number|null):void {
@@ -162,7 +175,9 @@ export class ImportFlow {
   async analyze():Promise<void> {
     if (this.busy || (!this.record.text.trim() && !this.record.images.length)) return
     const generation=this.generation
-    this.busy='保存输入'
+    this.completedStages=[]
+    this.stage=''
+    this.setStage('SAVING','保存输入')
     this.error=''
     try {
       await this.save()
@@ -173,12 +188,17 @@ export class ImportFlow {
         !this.vm.data.deleted[i.id])) throw Error('这份内容已导入，可在任务或课表中查看')
       const req=snapshot(this.vm.data,Date.now())
       const id=uuid()
-      this.busy='正在识别并结合日程规划'
-      const d=await this.vm.client.analyze(this.record,req,id)
+      this.setStage('RECOGNIZING','正在识别')
+      const d=await this.vm.client.analyze(this.record,req,id,(s:ImportStage)=>{
+        if (generation!==this.generation || s.id==='DONE') return
+        this.setStage(s.id,s.label)
+      })
       if (generation!==this.generation) return
       requireRule(d.baseRevision===req.revision && (!d.plan || d.plan.requestId===id),'识别版本不匹配，请重试')
-      this.busy='校验日期和时间'
       const calibrated=calibrate(this.vm.data,d)
+      if (calibrated || (!d.plan && d.operations.length && !d.ambiguities.some(a=>a.blocking))) {
+        this.setStage('PLANNING','正在结合已有日程规划')
+      }
       const updated=await this.review(d,true)
       if (generation!==this.generation) return
       const next=copy(this.record)
@@ -186,6 +206,7 @@ export class ImportFlow {
       this.record=next
       await this.accept(d,false)
       this.changed=updated && !calibrated
+      this.setStage('DONE','预览生成完成')
       if (this.vm.path.getAllPathName().slice(-1)[0]==='import') this.vm.go('preview')
       else this.vm.notify('导入预览已保存')
     } catch (e) {
@@ -197,7 +218,11 @@ export class ImportFlow {
         await this.save().catch(()=>{})
       }
     } finally {
-      if (this.generation===generation) this.busy=''
+      if (this.generation===generation) {
+        this.busy=''
+        this.stage=''
+        this.completedStages=[]
+      }
     }
   }
 

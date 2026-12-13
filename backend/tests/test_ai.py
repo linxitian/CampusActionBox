@@ -534,3 +534,77 @@ def test_refine_course_exception_cancellation_and_pending_course_change(plan):
     assert len(resolved.operations) == 1 and resolved.operations[0].op == "UPSERT_COURSE_EXCEPTION"
     assert resolved.operations[0].value.location == "A209"
     assert overlay(s, resolved)
+
+
+def test_import_analyze_ndjson_real_stages_and_errors(monkeypatch, client, plan):
+    base = "/api/v1/ai/import/analyze"
+    s = plan["snapshot"]
+    data = dict(snapshot=s, referenceAt=None, text="课程设计", requestId="stream-1")
+    ndjson = {"accept": "application/x-ndjson"}
+
+    # Unconfigured provider still returns HTTP 503 before opening a stream.
+    unconfigured = client.post(base, json=data, headers=ndjson)
+    assert unconfigured.status_code == 503
+    validator("Error").validate(unconfigured.json())
+
+    monkeypatch.setattr(client.app.state.model, "enabled", lambda vision=False: True)
+
+    async def ask(cls, prompt, payload, images=None):
+        if cls is Findings:
+            return Findings(items=[]) if payload.get("text") == "早上好" else model_result()
+        if cls is Parts:
+            return Parts(steps=model_result().items[0].steps)
+        if cls is Three:
+            return Three(o=20, m=35, p=60)
+        raise AssertionError(cls)
+
+    monkeypatch.setattr(client.app.state.model, "ask", ask)
+
+    # Full pipeline emits all 5 real stages in order followed by a validated Draft result.
+    resp = client.post(base, json=data, headers=ndjson)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/x-ndjson")
+    frames = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+    stages = [f["stage"] for f in frames if f["type"] == "stage"]
+    assert stages == ["RECOGNIZING", "UNDERSTANDING", "ORGANIZING", "PLANNING", "DONE"]
+    assert frames[-1]["type"] == "result"
+    validator("Draft").validate(frames[-1]["draft"])
+    assert frames[-1]["draft"]["plan"] is not None
+
+    # No actionable items: PLANNING stage is genuinely skipped rather than faked.
+    empty_resp = client.post(base, json=data | {"text": "早上好", "requestId": "stream-2"}, headers=ndjson)
+    assert empty_resp.status_code == 200
+    empty_frames = [json.loads(line) for line in empty_resp.text.splitlines() if line.strip()]
+    assert [f["stage"] for f in empty_frames if f["type"] == "stage"] == [
+        "RECOGNIZING",
+        "UNDERSTANDING",
+        "ORGANIZING",
+        "DONE",
+    ]
+    assert empty_frames[-1]["type"] == "result"
+    assert empty_frames[-1]["draft"]["operations"] == []
+
+    # Mid-stream Failure emits a redacted error frame after RECOGNIZING.
+    async def timeout_ask(*args, **kwargs):
+        raise Failure(504, "MODEL_TIMEOUT", "识别超时，原始输入已保留。")
+
+    monkeypatch.setattr(client.app.state.model, "ask", timeout_ask)
+    err_resp = client.post(base, json=data | {"requestId": "stream-3"}, headers=ndjson)
+    assert err_resp.status_code == 200
+    err_frames = [json.loads(line) for line in err_resp.text.splitlines() if line.strip()]
+    assert err_frames[0]["type"] == "stage" and err_frames[0]["stage"] == "RECOGNIZING"
+    assert err_frames[-1]["type"] == "error"
+    validator("Error").validate(err_frames[-1]["error"])
+    assert err_frames[-1]["error"]["code"] == "MODEL_TIMEOUT"
+    assert err_frames[-1]["error"]["retryable"] is True
+
+    # Unexpected internal errors never leak exception text into the stream.
+    async def crash_ask(*args, **kwargs):
+        raise RuntimeError("secret-provider-payload")
+
+    monkeypatch.setattr(client.app.state.model, "ask", crash_ask)
+    crash_resp = client.post(base, json=data | {"requestId": "stream-4"}, headers=ndjson)
+    crash_frames = [json.loads(line) for line in crash_resp.text.splitlines() if line.strip()]
+    assert crash_frames[-1]["type"] == "error"
+    assert crash_frames[-1]["error"]["code"] == "INTERNAL"
+    assert "secret" not in crash_frames[-1]["error"]["message"]

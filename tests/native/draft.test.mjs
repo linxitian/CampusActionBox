@@ -106,3 +106,45 @@ test('course period and week ranges keep parity and discontinuities',async()=>{
   assert.equal(teachingWeeks([1,3,5,7]),'第 1–7 周（单周）')
   assert.equal(teachingWeeks([2,1,3,5,6,7,12]),'第 1–3、5–7、12 周')
 })
+
+test('NDJSON import stream parses chunked real stages, validates draft, handles errors and plain JSON fallback',async()=>{
+  const {ImportStreamParser}=await import('../../frontend/entry/src/main/ets/domain/ImportProgress.ts')
+  const repo=await start()
+  const draft=proposal(repo).draft
+  const stages=[]
+  const parser=new ImportStreamParser(s=>stages.push(s.id+':'+s.label))
+  const stream=[
+    JSON.stringify({type:'stage',stage:'RECOGNIZING',message:'正在识别'}),
+    JSON.stringify({type:'stage',stage:'UNDERSTANDING',message:'正在理解'}),
+    JSON.stringify({type:'stage',stage:'ORGANIZING',message:'正在整理'}),
+    JSON.stringify({type:'stage',stage:'PLANNING',message:'正在结合已有日程规划'}),
+    JSON.stringify({type:'stage',stage:'DONE',message:'预览生成完成'}),
+    JSON.stringify({type:'result',draft})
+  ].join('\n')+'\n'
+  // Feed arbitrary small chunks splitting lines and multibyte characters at odd offsets.
+  for (let i=0;i<stream.length;i+=17) parser.push(stream.slice(i,i+17))
+  const parsed=parser.finish()
+  assert.deepEqual(stages,[
+    'RECOGNIZING:正在识别',
+    'UNDERSTANDING:正在理解',
+    'ORGANIZING:正在整理',
+    'PLANNING:正在结合已有日程规划',
+    'DONE:预览生成完成'
+  ])
+  assert.equal(parsed.id,draft.id)
+
+  // Streamed error frame surfaces server message cleanly.
+  const errParser=new ImportStreamParser()
+  errParser.push(JSON.stringify({type:'stage',stage:'RECOGNIZING',message:'正在识别'})+'\n')
+  errParser.push(JSON.stringify({type:'error',error:{requestId:'r',code:'MODEL_TIMEOUT',message:'识别超时，原始输入已保留。',retryable:true,details:[]}})+'\n')
+  assert.throws(()=>errParser.finish(),/识别超时/)
+
+  // Invalid draft payload inside result frame is rejected by schema check.
+  const badParser=new ImportStreamParser()
+  assert.throws(()=>badParser.push(JSON.stringify({type:'result',draft:{id:'bad'}})+'\n'),/格式有误/)
+
+  // Backward compatibility: plain JSON Draft without NDJSON envelope still succeeds.
+  const plainParser=new ImportStreamParser()
+  plainParser.push(JSON.stringify(draft))
+  assert.equal(plainParser.finish().id,draft.id)
+})

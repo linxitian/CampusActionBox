@@ -6,6 +6,7 @@ import { util } from '@kit.ArkTS'
 import { Capabilities, Draft, PlanRequest, PlanResult, Preferences, PreferenceRequest,
   PreferenceResult, RefineRequest, Snapshot, TextInput, Error as WireError } from '../domain/Contracts'
 import { matches } from '../domain/Shapes'
+import { ImportStage, ImportStreamParser } from '../domain/ImportProgress'
 import { DraftRecord, copy } from '../domain/State'
 import { iso } from '../domain/Time'
 
@@ -172,10 +173,89 @@ export class Client {
 
   async capabilities():Promise<Capabilities> {return this.request<Capabilities>('/capabilities')}
 
-  async analyze(d:DraftRecord,s:Snapshot,requestId:string):Promise<Draft> {
+  private async streamAnalyze(body:string,form:http.MultiFormData[],onStage?:(stage:ImportStage)=>void):Promise<Draft> {
+    if (!this.configured()) throw Error('请在「设置与个人偏好」中连接 AI 服务')
+    const req=http.createHttp()
+    const options:http.HttpRequestOptions={
+      method:http.RequestMethod.POST,
+      header:{
+        'Content-Type':form.length?'multipart/form-data':'application/json',
+        'Authorization':'Bearer '+this.token,
+        'Accept':'application/x-ndjson, application/json'
+      },
+      expectDataType:http.HttpDataType.ARRAY_BUFFER,usingCache:false,connectTimeout:5000,
+      readTimeout:120000,maxLimit:4*1024*1024
+    }
+    if (form.length) options.multiFormDataList=form
+    else if (body) options.extraData=body
+    const parser=new ImportStreamParser(onStage,4*1024*1024)
+    const decoder=util.TextDecoder.create('utf-8')
+    let isNdjson=false
+    let totalBytes=0
+    let buffered=''
+    let rawError=''
+    let streamError:Error|undefined
+    req.on('headersReceive',(headers:Object)=>{
+      const entries=Object.entries(headers as Record<string,Object>)
+      for (const pair of entries) {
+        if (pair[0].toLowerCase()==='content-type' && String(pair[1]).toLowerCase().includes('application/x-ndjson')) {
+          isNdjson=true
+        }
+      }
+    })
+    req.on('dataReceive',(chunk:ArrayBuffer)=>{
+      if (streamError) return
+      totalBytes+=chunk.byteLength
+      if (totalBytes>4*1024*1024) {
+        streamError=Error('服务返回的数据过大，请分批导入')
+        return
+      }
+      const text=decoder.decodeToString(new Uint8Array(chunk),{stream:true})
+      if (rawError.length<8192) rawError+=text.slice(0,8192-rawError.length)
+      if (!isNdjson) {
+        buffered+=text
+        return
+      }
+      try {
+        parser.push(text)
+      } catch (e) {
+        streamError=e as Error
+      }
+    })
+    let code=0
+    try {
+      code=await req.requestInStream(this.base+'/ai/import/analyze',options)
+    } catch (_) {
+      throw Error('暂时无法连接计算服务，请检查网络后重试')
+    } finally {
+      req.off('headersReceive')
+      req.off('dataReceive')
+      req.off('dataEnd')
+      req.destroy()
+    }
+    const tail=decoder.decodeToString(new Uint8Array(0),{stream:false})
+    if (rawError.length<8192) rawError+=tail.slice(0,8192-rawError.length)
+    if (code!==200) {
+      let message='服务返回异常，请重试'
+      try {
+        const wire=JSON.parse(rawError) as WireError
+        if (wire.message) message=wire.message.slice(0,180)
+      } catch (_) {}
+      throw Error(message)
+    }
+    if (streamError) throw streamError
+    if (!isNdjson) {
+      parser.push(buffered+tail)
+    } else if (tail) {
+      parser.push(tail)
+    }
+    return parser.finish()
+  }
+
+  async analyze(d:DraftRecord,s:Snapshot,requestId:string,onStage?:(stage:ImportStage)=>void):Promise<Draft> {
     if (!d.images.length) {
       const payload:TextInput={requestId:requestId,text:d.text,referenceAt:d.referenceAt?iso(d.referenceAt):null,snapshot:s}
-      return this.request<Draft>('/ai/import/analyze',JSON.stringify(payload))
+      return this.streamAnalyze(JSON.stringify(payload),[],onStage)
     }
     const form:http.MultiFormData[]=[
       {name:'requestId',contentType:'text/plain',data:requestId},
@@ -188,7 +268,7 @@ export class Client {
       const type=mimeOf(data)
       form.push({name:'images',contentType:type,remoteFileName:'image-'+form.length+'.'+type.split('/')[1],data:data})
     }
-    return this.request<Draft>('/ai/import/analyze','',form)
+    return this.streamAnalyze('',form,onStage)
   }
   async refine(d:Draft,s:Snapshot,instruction:string,requestId:string):Promise<Draft> {
     const payload:RefineRequest={requestId:requestId,snapshot:s,draft:d,instruction:instruction}

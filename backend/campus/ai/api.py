@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+import logging
 import re
 from datetime import datetime
 
 from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -21,6 +24,7 @@ from ..dto import (
     PreferenceResult,
     RefineRequest,
     Draft,
+    Error,
 )
 from ..scheduler.api import compute
 from ..scheduler.timebox import zone, check
@@ -94,18 +98,15 @@ async def propose(request: Request, s: Snapshot, d: Draft, rid: str):
     return result(d)
 
 
-@router.post("/import/analyze")
-@router.post("/recognize/text")
-@router.post("/recognize/image")
-@router.post("/recognize/mixed")
-async def analyze(request: Request):
-    rid, s, text, ref, images = await inputs(request)
-    if len(text) > 18000:
-        raise Failure(413, "TOO_LONG", "文字内容过长，请分批导入。")
-    provider: Provider = request.app.state.model
-    found = await provider.ask(
-        Findings, prompts.RECOGNIZE, {**context(s, ref, bool(images)), "text": text}, images
-    )
+def _wants_ndjson(request: Request) -> bool:
+    return "application/x-ndjson" in request.headers.get("accept", "").lower()
+
+
+def _line(payload: dict) -> bytes:
+    return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+async def _understand(provider: Provider, found: Findings) -> None:
     for f in found.items:
         if f.intent != "NEW" or f.kind not in ("PROJECT", "FLEXIBLE"):
             continue
@@ -122,6 +123,74 @@ async def analyze(request: Request):
             f.estimate = await provider.ask(
                 Three, prompts.ESTIMATE, {"title": f.title, "description": f.description}
             )
+
+
+async def _stream_analyze(
+    request: Request, rid: str, s: Snapshot, text: str, ref: datetime | None, images: list[bytes]
+):
+    provider: Provider = request.app.state.model
+    try:
+        yield _line({"type": "stage", "stage": "RECOGNIZING", "message": "正在识别"})
+        found = await provider.ask(
+            Findings, prompts.RECOGNIZE, {**context(s, ref, bool(images)), "text": text}, images
+        )
+        yield _line({"type": "stage", "stage": "UNDERSTANDING", "message": "正在理解"})
+        await _understand(provider, found)
+        yield _line({"type": "stage", "stage": "ORGANIZING", "message": "正在整理"})
+        d = create_draft(found, s, ref, bool(images))
+        payload = initial_request(s, d, rid)
+        if payload:
+            yield _line(
+                {"type": "stage", "stage": "PLANNING", "message": "正在结合已有日程规划"}
+            )
+            d.plan = await compute(request, payload)
+        yield _line({"type": "stage", "stage": "DONE", "message": "预览生成完成"})
+        yield _line({"type": "result", "draft": d.model_dump(mode="json", exclude_unset=True)})
+    except Exception as exc:
+        if isinstance(exc, Failure):
+            problem = exc
+        else:
+            logging.getLogger("campus").error(
+                "Request %s failed (%s)", request.state.request_id, type(exc).__name__
+            )
+            problem = Failure(500, "INTERNAL", "服务暂时无法处理请求。")
+        body = Error(
+            requestId=request.state.request_id,
+            code=problem.code,
+            message=problem.message,
+            retryable=problem.status in (429, 502, 503, 504),
+            details=problem.details,
+        )
+        yield _line({"type": "error", "error": body.model_dump()})
+
+
+@router.post("/import/analyze")
+@router.post("/recognize/text")
+@router.post("/recognize/image")
+@router.post("/recognize/mixed")
+async def analyze(request: Request):
+    rid, s, text, ref, images = await inputs(request)
+    if len(text) > 18000:
+        raise Failure(413, "TOO_LONG", "文字内容过长，请分批导入。")
+    provider: Provider = request.app.state.model
+    if request.url.path.endswith("/analyze") and _wants_ndjson(request):
+        if not provider.enabled(bool(images)):
+            raise Failure(
+                503,
+                "AI_UNAVAILABLE",
+                "图片识别服务未配置。" if images else "文字识别服务未配置。",
+            )
+        if provider.gate.locked():
+            raise Failure(429, "AI_BUSY", "识别服务繁忙，请稍后重试。")
+        return StreamingResponse(
+            _stream_analyze(request, rid, s, text, ref, images),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+    found = await provider.ask(
+        Findings, prompts.RECOGNIZE, {**context(s, ref, bool(images)), "text": text}, images
+    )
+    await _understand(provider, found)
     d = create_draft(found, s, ref, bool(images))
     if request.url.path.endswith("/analyze"):
         return await propose(request, s, d, rid)

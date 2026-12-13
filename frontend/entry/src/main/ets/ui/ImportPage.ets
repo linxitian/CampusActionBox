@@ -4,9 +4,10 @@ import { pasteboard } from '@kit.BasicServicesKit'
 import { Model, uuid } from '../app/Model'
 import { ImportFlow } from '../app/ImportFlow'
 import { DraftRecord } from '../domain/State'
+import { IMPORT_STAGES, ImportStage } from '../domain/ImportProgress'
 import { dateTime, parseTime, localInput } from '../domain/Views'
 import {
-  BG, CARD, TEXT, INK, SUB, DANGER, TINT, LINE, Glyph, IconButton, PageBar, MainButton, EntryField,
+  BG, CARD, TEXT, INK, SUB, BLUE, DANGER, TINT, LINE, Glyph, IconButton, PageBar, MainButton, EntryField,
   MenuLine
 } from './Kit'
 
@@ -107,6 +108,30 @@ export struct ImportPage {
     }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
   }
 
+  @Builder
+  progressCard() {
+    Column({space:8}) {
+      ForEach(IMPORT_STAGES,(s:ImportStage)=>{
+        Row({space:10}) {
+          if (this.flow.completedStages.includes(s.id) || (s.id==='DONE' && this.flow.stage==='DONE')) {
+            Stack() {
+              Glyph({icon:$r('app.media.ic_check'),px:12,tint:Color.White})
+            }.width(18).height(18).borderRadius(9).backgroundColor(BLUE)
+          } else if (this.flow.stage===s.id) {
+            LoadingProgress().width(18).height(18).color(BLUE)
+          } else {
+            Circle({width:16,height:16}).fill(Color.Transparent).stroke(LINE).strokeWidth(1.5).margin({left:1,right:1})
+          }
+          Text(s.label).fontSize(14)
+            .fontWeight(this.flow.stage===s.id?FontWeight.Bold:FontWeight.Regular)
+            .fontColor(this.flow.stage===s.id?INK:this.flow.completedStages.includes(s.id)?TEXT:SUB)
+            .layoutWeight(1)
+        }.width('100%').constraintSize({minHeight:22})
+      },(s:ImportStage)=>s.id+'-'+(this.flow.stage===s.id?'active':this.flow.completedStages.includes(s.id)?'done':'idle'))
+    }.width('100%').padding({left:16,right:16,top:12,bottom:12}).backgroundColor(CARD).borderRadius(16)
+      .border({width:0.6,color:LINE})
+  }
+
   build() {
     Column() {
       PageBar({vm:this.vm,title:'AI 导入',actionText:this.flow.record.version?'新建':'',
@@ -165,6 +190,9 @@ export struct ImportPage {
           .enabled(!this.flow.busy && !this.saving)
       }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
       Column({space:8}) {
+        if (this.flow.busy && this.flow.stage) {
+          this.progressCard()
+        }
         if (this.flow.error) {
           Text(this.flow.error).fontColor(DANGER).fontSize(14).width('100%')
         }
