@@ -1,6 +1,6 @@
 import { includeDeparting } from '../domain/Transitions'
 import { Model } from '../app/Model'
-import { Step } from '../domain/Contracts'
+import { Item, Step } from '../domain/Contracts'
 import { live, ms } from '../domain/Time'
 import { tasks, TaskRow, parts, progress, duration, dateTime } from '../domain/Views'
 import {
@@ -14,16 +14,37 @@ export struct Tasks {
   @Local expanded: string=''
   @Local course:string=''
   @Computed
+  get courses():Item[] {
+    return this.vm.schedule.items.filter(i=>i.kind==='COURSE' && live(i.status) && !this.vm.data.deleted[i.id])
+  }
+  @Computed
+  get selectedCourse():Item|undefined {
+    return this.courses.find(c=>c.id===this.course)
+  }
+  @Computed
   get rows():TaskRow[] {
-    const rows=tasks(this.vm.schedule,this.vm.now,this.vm.filter,this.vm.search,this.course).filter(r=>
+    const cid=this.selectedCourse?.id ?? ''
+    const rows=tasks(this.vm.schedule,this.vm.now,this.vm.filter,this.vm.search,cid).filter(r=>
       !this.vm.data.deleted[r.item.id] || (this.vm.filter===2 && this.vm.data.completions.some(e=>e.itemId===r.item.id && !e.revokedAt && !e.stepId)))
     if (this.vm.filter===2 || this.vm.filter===4) return rows
     return includeDeparting(rows,this.vm.leaving.flatMap(v=>v.tasks),(r:TaskRow)=>r.item.id)
   }
   @Computed
-  get active():TaskRow[] {return tasks(this.vm.schedule,this.vm.now)}
+  get active():TaskRow[] {return tasks(this.vm.schedule,this.vm.now,0,'',this.selectedCourse?.id ?? '')}
   @Computed
-  get completed():number {return this.vm.data.completions.filter(v=>!v.revokedAt && !v.stepId).length}
+  get completed():number {
+    const cid=this.selectedCourse?.id ?? ''
+    return this.vm.data.completions.filter(v=>!v.revokedAt && !v.stepId && (!cid || this.vm.item(v.itemId)?.relatedCourseId===cid)).length
+  }
+
+  courseMenu():MenuElement[] {
+    const menu:MenuElement[]=[{value:'全部课程',action:()=>{this.course=''}}]
+    for (const c of this.courses) {
+      const id=c.id
+      menu.push({value:c.title,action:()=>{this.course=id}})
+    }
+    return menu
+  }
 
   count(n:number):number {
     if (n===0) return this.active.length
@@ -66,6 +87,17 @@ export struct Tasks {
           this.chip('已完成',2)
           if(this.vm.filter===3) {this.chip('未安排',3)}
           if(this.vm.filter===4) {this.chip('已取消',4)}
+          if (this.courses.length) {
+            Button({type:ButtonType.Capsule}) {
+              Row({space:4}) {
+                Text(this.selectedCourse?this.selectedCourse.title:'全部课程').fontSize(14).fontWeight(FontWeight.Medium)
+                  .fontColor(this.selectedCourse?Color.White:TEXT).maxLines(1).constraintSize({maxWidth:112})
+                  .textOverflow({overflow:TextOverflow.Ellipsis})
+                Glyph({icon:$r('app.media.ic_down'),px:14,tint:this.selectedCourse?Color.White:SUB})
+              }
+            }.height(38).padding({left:13,right:11}).backgroundColor(this.selectedCourse?FILL:CARD)
+            .responseRegion({x:0,y:-5,width:'100%',height:48}).bindMenu(this.courseMenu())
+          }
         }.height(48).alignItems(VerticalAlign.Top)
       }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
     }.width('100%').padding({left:GUTTER,right:GUTTER,bottom:10})
@@ -141,8 +173,8 @@ export struct Tasks {
     Column() {
       this.controls()
       if (!this.rows.length) {
-        Empty({title:this.vm.search?'没有匹配的任务':this.vm.filter===2?'还没有完成记录':this.vm.filter===0?'待办已清空':'没有符合条件的任务',
-          info:this.vm.filter===0 && !this.vm.search?'从今日页导入通知，或在课表里添加安排。':'',
+        Empty({title:this.vm.search?'没有匹配的任务':this.selectedCourse?'该课程下没有符合条件的任务':this.vm.filter===2?'还没有完成记录':this.vm.filter===0?'待办已清空':'没有符合条件的任务',
+          info:this.vm.filter===0 && !this.vm.search && !this.selectedCourse?'从今日页导入通知，或在课表里添加安排。':'',
           icon:$r('app.media.ic_task')}).margin({top:50})
       }
       List({space:10}) {

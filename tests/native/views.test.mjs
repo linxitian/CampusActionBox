@@ -103,3 +103,54 @@ test('large task and reminder projections retain stable identities after filteri
   assert.equal(notices.find(x=>x.target==='generated-486').slot,'b-486')
   assert.equal(next.state.reminders.length,500)
 })
+
+test('tasks filter by related course and inbox exposes state messages and unread alerts',async()=>{
+  const {inbox,hasUnreadAlert}=await import('../../frontend/entry/src/main/ets/domain/Inbox.ts')
+  const r=await start()
+  await r.command(action('course-filter'),state=>{
+    const s=state.schedule
+    s.semesters.push({id:'t1',name:'秋季',week1Monday:'2026-11-30',timezone:'Asia/Shanghai',weekCount:16,
+      periods:[{periodNo:1,startMinute:480,endMinute:525}]})
+    const c1=newItem('c1','高等数学','COURSE',s.preferences)
+    const c2=newItem('c2','数据结构','COURSE',s.preferences)
+    s.items.push(c1,c2)
+    s.courseRules.push(
+      {id:'r1',itemId:'c1',semesterId:'t1',weekday:1,startPeriod:1,endPeriod:1,weeks:[1],teacher:null,location:null,revision:1},
+      {id:'r2',itemId:'c2',semesterId:'t1',weekday:2,startPeriod:1,endPeriod:1,weeks:[1],teacher:null,location:null,revision:1}
+    )
+    const t1=newItem('t1','微积分习题','FLEXIBLE',s.preferences)
+    t1.relatedCourseId='c1'
+    t1.estimatedMinutes=t1.remainingMinutes=45
+    const t2=newItem('t2','树遍历实验','FLEXIBLE',s.preferences)
+    t2.relatedCourseId='c2'
+    t2.estimatedMinutes=t2.remainingMinutes=60
+    const t3=newItem('t3','买笔记本','FLEXIBLE',s.preferences)
+    t3.estimatedMinutes=t3.remainingMinutes=20
+    s.items.push(t1,t2,t3)
+  })
+  assert.equal(tasks(r.state.schedule,now,0,'','c1').map(x=>x.item.id).join(','),'t1')
+  assert.equal(tasks(r.state.schedule,now,0,'','c2').map(x=>x.item.id).join(','),'t2')
+  assert.equal(tasks(r.state.schedule,now,0,'','').length,3)
+
+  // Future regular reminders do not trigger unread alert badge; messages and lock conflicts do.
+  const quiet=inbox(r.state,[],[],now)
+  assert.equal(hasUnreadAlert(quiet,now),false)
+
+  r.state.messages=['有执行时段已结束，请核对剩余用时','已保留后续步骤的完成记录，请核对前置进度','已保留后续步骤的完成记录，请核对前置进度','同一条通知已忽略重复识别：班会']
+  const withMessages=inbox(r.state,[],[],now)
+  const msgRows=withMessages.filter(n=>n.id.startsWith('msg:'))
+  assert.equal(msgRows.length,2)
+  assert.equal(msgRows[0].priority,true)
+  assert.equal(hasUnreadAlert(withMessages,now),true)
+
+  r.state.options.readIds=msgRows.map(m=>m.id)
+  assert.equal(hasUnreadAlert(inbox(r.state,[],[],now),now),false)
+
+  // Future locked conflict must still trigger unread alert badge immediately.
+  r.state.schedule.blocks.push({id:'blk-lock',itemId:'t1',stepId:null,
+    startAt:'2026-12-01T09:00:00.000Z',endAt:'2026-12-01T10:00:00.000Z',
+    mobility:'LOCKED',source:'USER',status:'BLOCKED',revision:1})
+  const lockedNotices=inbox(r.state,[],[],now)
+  assert.equal(hasUnreadAlert(lockedNotices,now),true)
+  assert.ok(lockedNotices[0].id.startsWith('lock:'))
+})

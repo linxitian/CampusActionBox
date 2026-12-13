@@ -160,6 +160,34 @@ def preferences(current: Preferences, patch: PreferencePatch) -> tuple[Preferenc
     return proposed, questions
 
 
+EXPLICIT_DATE = re.compile(
+    r"(?:\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}"
+    r"|\d{1,2}\s*月\s*\d{1,2}\s*[日号]"
+    r"|(?<![\d/.-])\d{1,2}/\d{1,2}(?![\d/.-]))"
+)
+TEACHING_WEEK = re.compile(r"第\s*(?:\d{1,2}|[一二三四五六七八九十两]+)\s*(?:教学)?周")
+
+
+def _explicit_dates(text: str, default_year: int) -> set[date]:
+    found: set[date] = set()
+    for m in re.finditer(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})", text):
+        try:
+            found.add(date(int(m[1]), int(m[2]), int(m[3])))
+        except ValueError:
+            pass
+    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]", text):
+        try:
+            found.add(date(default_year, int(m[1]), int(m[2])))
+        except ValueError:
+            pass
+    for m in re.finditer(r"(?<![\d/.-])(\d{1,2})/(\d{1,2})(?![\d/.-])", text):
+        try:
+            found.add(date(default_year, int(m[1]), int(m[2])))
+        except ValueError:
+            pass
+    return found
+
+
 def relative_day(text: str, ref: date) -> date | None:
     if "大后天" in text:
         return ref + timedelta(days=3)
@@ -175,6 +203,8 @@ def relative_day(text: str, ref: date) -> date | None:
         n = match[1]
         number = int(n) if n.isdecimal() else 2 if n == "两" else "零一二三四五六七八九十".index(n)
         return ref + timedelta(days=number)
+    if EXPLICIT_DATE.search(text) or TEACHING_WEEK.search(text):
+        return None
     if match := re.search(r"(本|这|下|下下)?(?:周|星期)([一二三四五六日天])", text):
         target = "一二三四五六日".find(match[2].replace("天", "日"))
         offset = target - ref.weekday()
@@ -192,11 +222,15 @@ def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bo
             r"结束时间(?:另行|另|待|未)|结束(?:另行|待定|未知)|时长待定", f.evidence
         ):
             f.endAt = None
+        explicit_course = _explicit_dates(
+            f.evidence, (f.originalLocalDate or s.now.date()).year
+        )
         if (
             f.intent in ("MOVE_CLASS", "CANCEL_CLASS")
             and has_images
             and not (ref or f.publishedAt)
             and relative_day(f.evidence, s.now.date())
+            and (not f.originalLocalDate or f.originalLocalDate not in explicit_course)
         ):
             f.originalLocalDate = None
             f.startAt = f.endAt = None
@@ -204,12 +238,14 @@ def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bo
     tz = zone(s.preferences.timezone)
     anchor = ref or f.publishedAt or (None if has_images else s.now)
     evidence = f.evidence
-    relative = relative_day(evidence, (anchor or s.now).astimezone(tz).date())
+    base = f.startAt if f.kind == "FIXED" else f.deadlineAt
+    explicit = _explicit_dates(evidence, (base or anchor or s.now).astimezone(tz).date().year)
+    confirmed_explicit = bool(base and base.astimezone(tz).date() in explicit)
+    relative = None if confirmed_explicit else relative_day(evidence, (anchor or s.now).astimezone(tz).date())
     notices = []
     if relative and not anchor:
         f.startAt = f.endAt = f.deadlineAt = None
         return ["截图中的相对日期缺少通知发布时间，请核对具体日期。"]
-    base = f.startAt if f.kind == "FIXED" else f.deadlineAt
     if base and relative:
         actual = base.astimezone(tz).date()
         if actual != relative:

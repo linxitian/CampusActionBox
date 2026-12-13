@@ -78,8 +78,22 @@ export function inbox(state:State,drafts:DraftRecord[],changes:Change[],now:numb
       put('change:'+c.id,'已调整执行时段',parseDelta(c.after).description,c.at,false,'changes',c.id)
     }
   }
+  const latestAt=changes[0]?.at ?? Math.min(now,ms(state.schedule.now))
+  const seenMessages=new Set<string>()
+  for (const raw of state.messages) {
+    const text=raw.trim()
+    if (!text || text==='有执行时段已结束，请核对剩余用时' || seenMessages.has(text)) continue
+    seenMessages.add(text)
+    const important=text.includes('前置进度') || text.includes('核对')
+    put('msg:'+text,important?'进度提示':'导入提示',text,Math.min(now,latestAt),important,'changes')
+  }
   return out.sort((a,b)=> {
-    const section=(x:Notice):number=>x.priority && !x.read && x.at<=now?0:x.at>=now?1:2
+    const urgent=(x:Notice):boolean=>x.priority && !x.read && (x.id.startsWith('lock:') || x.at<=now)
+    const section=(x:Notice):number=>urgent(x)?0:x.at>=now?1:2
     return section(a)-section(b) || (a.at>=now?a.at-b.at:b.at-a.at)
   })
+}
+
+export function hasUnreadAlert(notices:Notice[],now:number):boolean {
+  return notices.some(n=>!n.read && (n.id.startsWith('lock:') || n.at<=now))
 }

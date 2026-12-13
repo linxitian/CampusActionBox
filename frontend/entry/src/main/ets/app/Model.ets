@@ -19,6 +19,7 @@ import { Item, Block, Snapshot } from '../domain/Contracts'
 import { repairAfterCommand } from '../domain/Planner'
 import { activeEvent, finish, reopen, cancel } from '../domain/Lifecycle'
 import { configureZone, dateKey, ms, inDay, at, calendar } from '../domain/Time'
+import { inbox, hasUnreadAlert } from '../domain/Inbox'
 import { parts, totals, Totals, DayView, dayView, tasks } from '../domain/Views'
 
 export class Route {
@@ -97,6 +98,8 @@ export class Model {
   get day(): DayView { return dayView(this.data,this.now,this.selected) }
   @Computed
   get stats(): Totals { return totals(this.data,this.now) }
+  @Computed
+  get unreadAlert(): boolean { return hasUnreadAlert(inbox(this.data,this.drafts,this.changes,this.now),this.now) }
 
   async init(ui: UIContext): Promise<void> {
     this.ui = ui
@@ -344,9 +347,14 @@ export class Model {
   async undo(id:string):Promise<void> {
     if (!id || !this.repo) return
     try {
+      const priorLen=this.repo.state.messages.length
+      const priorLast=this.repo.state.messages[priorLen-1] ?? ''
       const a=action(this.data,'UNDO','已撤销',id,'TASK_REOPENED')
       if (await this.repo.undo(a,id)) {
-        this.notify('已撤销这次操作')
+        const msgs=this.repo.state.messages
+        const last=msgs[msgs.length-1] ?? ''
+        const note=last.includes('前置进度') && (msgs.length!==priorLen || last!==priorLast)?last:''
+        this.notify(note?'已撤销 · '+note:'已撤销这次操作')
         await this.refresh()
         this.maintain()
       }
@@ -371,11 +379,16 @@ export class Model {
   async restore(id:string,step:string=''):Promise<void> {
     const event=activeEvent(this.data,id,step||null)
     if (!event || !this.repo) return
+    const priorLen=this.repo.state.messages.length
+    const priorLast=this.repo.state.messages[priorLen-1] ?? ''
     const a=action(this.data,'REOPEN','已恢复到待办',id,'TASK_REOPENED')
     try {
       const fixed=await this.repo.priorFixed(event.operationId,id)
       if (await this.commit(a,(state:State,cmd:Action)=>reopen(state,cmd,id,step||null,fixed),false)) {
-        this.notify('已恢复到待办')
+        const msgs=this.repo.state.messages
+        const last=msgs[msgs.length-1] ?? ''
+        const note=last.includes('前置进度') && (msgs.length!==priorLen || last!==priorLast)?last:''
+        this.notify(note?'已恢复到待办 · '+note:'已恢复到待办')
       }
     } catch (e) { this.failure(e as Error) }
   }

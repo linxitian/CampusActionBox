@@ -7,7 +7,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from campus.ai.drafts import create_draft, refine, overlay, initial_request
+from campus.ai.drafts import create_draft, refine, refine_context, overlay, initial_request
 from campus.ai.provider import Provider, prepare_image
 from campus.ai.shapes import (
     Findings,
@@ -319,3 +319,218 @@ def test_cancellation_with_different_deadline_never_targets_same_name(plan):
     f.deadlineAt = item.deadlineAt
     d = create_draft(Findings(items=[f]), s, None, False)
     assert d.operations[0].op == "DELETE_OBJECT"
+
+
+def test_explicit_date_and_teaching_week_not_overridden_by_weekday(plan):
+    s = snap(plan)
+    ref = datetime.fromisoformat("2026-12-14T08:00:00+08:00").date()
+    assert relative_day("12月20日（周日）下午三点开会", ref) is None
+    assert relative_day("2026-12-20 周日开班会", ref) is None
+    assert relative_day("第五教学周周三下午三点交作业", ref) is None
+    assert relative_day("周三下午三点交作业", ref).isoformat() == "2026-12-16"
+
+    explicit_meeting = fixed(
+        evidence="12月20日（周日）15:00-16:00 班会",
+        startAt=datetime.fromisoformat("2026-12-20T15:00:00+08:00"),
+        endAt=datetime.fromisoformat("2026-12-20T16:00:00+08:00"),
+    )
+    d = create_draft(Findings(items=[explicit_meeting]), s, None, True)
+    blocks = [o.value for o in d.operations if o.op == "UPSERT_BLOCK"]
+    assert len(blocks) == 1 and blocks[0].startAt.date().isoformat() == "2026-12-20"
+    assert not d.ambiguities
+
+    week_hw = Finding(
+        title="数据结构作业",
+        kind="FLEXIBLE",
+        evidence="第五教学周周三 17:00 前提交",
+        deadlineAt=datetime.fromisoformat("2026-12-30T17:00:00+08:00"),
+        minutes=60,
+    )
+    d2 = create_draft(Findings(items=[week_hw]), s, None, True)
+    items = [o.value for o in d2.operations if o.op == "UPSERT_ITEM"]
+    assert items[0].deadlineAt.date().isoformat() == "2026-12-30"
+    assert not d2.ambiguities
+
+    confirmed_relative = fixed(
+        evidence="明天（12月15日）15:00-16:00 开会",
+        startAt=datetime.fromisoformat("2026-12-15T15:00:00+08:00"),
+        endAt=datetime.fromisoformat("2026-12-15T16:00:00+08:00"),
+    )
+    d3 = create_draft(Findings(items=[confirmed_relative]), s, None, True)
+    assert [o.value for o in d3.operations if o.op == "UPSERT_BLOCK"][0].startAt.date().isoformat() == "2026-12-15"
+
+
+def test_multislot_course_merge_relation_and_targeted_refine(plan):
+    s = snap(plan)
+    f1 = Finding(
+        title="数据结构",
+        kind="COURSE",
+        evidence="周一第1节 数据结构",
+        weekday=1,
+        startPeriod=1,
+        endPeriod=1,
+        weeks=[1, 2, 3, 4],
+        location="A101",
+    )
+    f2 = Finding(
+        title="数据结构",
+        kind="COURSE",
+        evidence="周三第1节 数据结构",
+        weekday=3,
+        startPeriod=1,
+        endPeriod=1,
+        weeks=[1, 2, 3, 4],
+        location="B202",
+    )
+    hw = Finding(
+        title="链表实验",
+        kind="FLEXIBLE",
+        evidence="周五前提交数据结构链表实验",
+        relatedCourse="数据结构",
+        minutes=60,
+    )
+    d = create_draft(Findings(items=[f1, f2, hw]), s, None, False)
+    course_items = [o.value for o in d.operations if o.op == "UPSERT_ITEM" and o.value.kind == "COURSE"]
+    rules = [o.value for o in d.operations if o.op == "UPSERT_COURSE_RULE"]
+    hw_item = next(o.value for o in d.operations if o.op == "UPSERT_ITEM" and o.value.title == "链表实验")
+    assert len(course_items) == 1
+    assert len(rules) == 2 and {r.weekday for r in rules} == {1, 3}
+    assert all(r.itemId == course_items[0].id for r in rules)
+    assert hw_item.relatedCourseId == course_items[0].id
+    assert not d.ambiguities
+    assert overlay(s, d)
+
+    ctx = refine_context(d, s)
+    assert len(ctx[0]["sessions"]) == 2
+    refined = refine(
+        d,
+        s,
+        Refinement(edits=[Edit(index=1, parity="even")]),
+        "周三的数据结构改为双周上课",
+    )
+    updated_rules = [o.value for o in refined.operations if o.op == "UPSERT_COURSE_RULE"]
+    assert next(r for r in updated_rules if r.weekday == 1).weeks == [1, 2, 3, 4]
+    assert next(r for r in updated_rules if r.weekday == 3).weeks == [2, 4, 6, 8, 10, 12, 14, 16]
+
+    trimmed = refine(
+        refined,
+        s,
+        Refinement(edits=[Edit(index=1, remove=True)]),
+        "删除周三的数据结构",
+    )
+    remaining_rules = [o.value for o in trimmed.operations if o.op == "UPSERT_COURSE_RULE"]
+    assert len(remaining_rules) == 1 and remaining_rules[0].weekday == 1
+
+    # Appending a second slot to an existing course in the snapshot reuses the course item.
+    extra_math = Finding(
+        title="高数",
+        kind="COURSE",
+        evidence="周三第1节 高数",
+        weekday=3,
+        startPeriod=1,
+        endPeriod=1,
+        weeks=[1, 2],
+    )
+    math_hw = Finding(
+        title="高数习题",
+        kind="FLEXIBLE",
+        evidence="周五交高数习题",
+        relatedCourse="高数",
+        minutes=45,
+    )
+    appended = create_draft(Findings(items=[extra_math, math_hw]), s, None, False)
+    existing_math = next(i for i in s.items if i.kind == "COURSE" and i.title == "高数")
+    appended_course = next(
+        o for o in appended.operations if o.op == "UPSERT_ITEM" and o.value.id == existing_math.id
+    )
+    assert appended_course.expectedRevision == existing_math.revision
+    appended_hw = next(
+        o.value for o in appended.operations if o.op == "UPSERT_ITEM" and o.value.title == "高数习题"
+    )
+    assert appended_hw.relatedCourseId == existing_math.id
+    assert len(overlay(s, appended).courseRules) == len(s.courseRules) + 1
+
+
+def test_refine_course_exception_cancellation_and_pending_course_change(plan):
+    s = snap(plan)
+    # 1. Refine an existing UPSERT_COURSE_EXCEPTION (change from CANCEL to MOVE, then drop).
+    cancel_cls = Finding.model_validate_json(
+        json.dumps(
+            dict(
+                title="高数",
+                kind="COURSE",
+                intent="CANCEL_CLASS",
+                originalLocalDate="2026-11-30",
+                evidence="11月30日高数停课",
+            )
+        )
+    )
+    d = create_draft(Findings(items=[cancel_cls]), s, None, False)
+    ctx = refine_context(d, s)
+    assert len(ctx) == 1 and ctx[0]["entryType"] == "COURSE_CHANGE" and ctx[0]["title"] == "高数"
+    moved = refine(
+        d,
+        s,
+        Refinement(
+            edits=[
+                Edit(
+                    index=1,
+                    action="MOVE",
+                    startAt=datetime.fromisoformat("2026-12-01T14:00:00+08:00"),
+                    endAt=datetime.fromisoformat("2026-12-01T15:40:00+08:00"),
+                    location="B201",
+                )
+            ]
+        ),
+        "改为调到12月1日下午2点到3点40在B201",
+    )
+    exc = moved.operations[0].value
+    assert exc.action == "MOVE" and exc.location == "B201"
+    dropped = refine(moved, s, Refinement(edits=[Edit(index=1, remove=True)]), "忽略这次调课")
+    assert dropped.operations == []
+
+    # 2. Refine a DELETE_OBJECT draft (ignore cancellation).
+    target = next(i for i in s.items if i.kind == "FLEXIBLE")
+    cancel_item = Finding(
+        kind="FLEXIBLE",
+        title=target.title,
+        intent="CANCEL",
+        evidence="取消" + target.title,
+        deadlineAt=target.deadlineAt,
+    )
+    dc = create_draft(Findings(items=[cancel_item]), s, None, False)
+    ctx_c = refine_context(dc, s)
+    assert len(ctx_c) == 1 and ctx_c[0]["entryType"] == "CANCEL_ITEM" and ctx_c[0]["title"] == target.title
+    kept = refine(dc, s, Refinement(edits=[Edit(index=1, remove=True)]), "保留这项任务，不要取消")
+    assert kept.operations == []
+
+    # 3. Complete a pending courseChange ambiguity via natural language.
+    ambiguous_move = Finding(
+        title="高数",
+        kind="COURSE",
+        intent="MOVE_CLASS",
+        evidence="高数改到周二，地点 A209。",
+        location="A209",
+    )
+    dp = create_draft(Findings(items=[ambiguous_move]), s, None, False)
+    ctx_p = refine_context(dp, s)
+    assert len(ctx_p) == 1 and ctx_p[0]["entryType"] == "COURSE_CHANGE_PENDING"
+    resolved = refine(
+        dp,
+        s,
+        Refinement(
+            edits=[
+                Edit(
+                    index=1,
+                    originalLocalDate=datetime.fromisoformat("2026-11-30T00:00:00+08:00").date(),
+                    startAt=datetime.fromisoformat("2026-12-01T14:00:00+08:00"),
+                    endAt=datetime.fromisoformat("2026-12-01T15:40:00+08:00"),
+                )
+            ]
+        ),
+        "原课次是11月30日，改到12月1日14:00到15:40",
+    )
+    assert not resolved.ambiguities
+    assert len(resolved.operations) == 1 and resolved.operations[0].op == "UPSERT_COURSE_EXCEPTION"
+    assert resolved.operations[0].value.location == "A209"
+    assert overlay(s, resolved)

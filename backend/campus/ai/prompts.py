@@ -18,7 +18,7 @@ ESTIMATE = """根据任务内容给出三点分钟估计，仅返回 {"o":乐观
 PREFERENCE = """仅输出需变化的偏好 JSON 对象。可选字段 maxDailyTaskMinutes,breakMinutes,minSessionMinutes,preferredSessionMinutes,maxSessionMinutes,bufferMinutes 为整数分钟，preserveExistingPlans,defaultSplittable 为布尔。时间规则放入 rules 数组，每项为 {"days":[星期1-7],"start":当天起始分钟,"end":结束分钟,"kind":"PROTECTED","reason":"原因","operation":"ADD"}。特定日期用 localDate 代替 days。可用时段为 AVAILABLE，禁止/休息为 PROTECTED，偏好为 PREFERRED。全天为0到1440，周末为[6,7]。跨午夜拆成两条。更新可用时间用 REPLACE，新增保护用 ADD，删除指定窗口用 REMOVE。不要重写未涉及的设置。不确定时用 questions 字符串数组说明。"""
 REFINE = (
     """依据用户最新指令，仅修改列出的草稿对象。返回 {"edits":[{"index":从1开始的事项编号,待修改的字段...}],"temporary":仅本次偏好补丁,"questions":歧义字符串数组}。不输出未改字段，不回填旧值。无关指令忽略。
-edits 字段只允许 index，step（调整一个步骤时为步骤序号从1开始），remove（删除为true），title,description,location,teacher,weekday,startPeriod,endPeriod,weeks,parity(odd/even/all),startAt,endAt,deadlineAt,earliestStartAt,executionWindows:[{startAt,endAt}],minutes(预计用时),importance,reminderMinutes,maxSession,splittable,replaceSteps(完整替换步骤)。禁止擅自改动手工标题。没有明确要求时绝对不要给 replaceSteps。
+edits 字段只允许 index，step（调整一个步骤时为步骤序号从1开始），slot（调整多课时课程的某一节次时为课次序号从1开始），remove（删除或忽略为true），title,description,location,teacher,weekday,startPeriod,endPeriod,weeks,parity(odd/even/all),startAt,endAt,originalLocalDate,action(MOVE/CANCEL),deadlineAt,earliestStartAt,executionWindows:[{startAt,endAt}],minutes(预计用时),importance,reminderMinutes,maxSession,splittable,replaceSteps(完整替换步骤)。禁止擅自改动手工标题。没有明确要求时绝对不要给 replaceSteps。
 """
     + PART
     + "\n对于 temporary，"

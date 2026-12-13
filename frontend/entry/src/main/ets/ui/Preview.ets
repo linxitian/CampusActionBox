@@ -114,7 +114,7 @@ export struct Preview {
             Text([r.teacher,r.location].filter(v=>!!v).join(' · ')).fontSize(14).fontColor(SUB).width('100%')
           }
         }.width('100%').onClick(()=>this.editor(i,r.id))
-      })
+      },(r:CourseRule)=>r.id+'-'+r.weekday+'-'+r.startPeriod+'-'+r.endPeriod+'-'+r.weeks.join(','))
       if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') {
         Row() {
           Text('步骤 '+draftSteps(d,i.id).length).fontColor(INK).fontSize(14).layoutWeight(1)
@@ -172,7 +172,8 @@ export struct Preview {
         Text('仅用于本次规划，长期偏好保持不变。').fontSize(14).fontColor(INK).width('100%')
       }
       ForEach(this.viewDraft.notices ?? [],(v:string)=>{Text(v).fontSize(13).fontColor(SUB).width('100%')})
-      ForEach(this.viewDraft.ambiguities.filter(q=>!this.flow.items.some(i=>i.id===q.targetId)),(q:Ambiguity)=>{this.issue(q)})
+      ForEach(this.viewDraft.ambiguities.filter(q=>!this.flow.items.some(i=>i.id===q.targetId)),(q:Ambiguity)=>{this.issue(q)},
+        (q:Ambiguity)=>JSON.stringify(q))
       ForEach(this.flow.items,(i:Item,j:number)=>{this.card(i,j,this.viewDraft)},(i:Item)=>this.rowKey(i))
       ForEach(this.viewDraft.operations.filter(o=>o.op==='DELETE_OBJECT'||o.op==='UPSERT_COURSE_EXCEPTION'),(o:DraftOperation)=>{
         Row() {
@@ -184,7 +185,7 @@ export struct Preview {
           IconButton({icon:$r('app.media.ic_close'),label:'忽略本次变更',tint:SUB,px:18,
             press:()=>this.flow.modify((draft:Draft)=>drop(draft,targetId(o)))})
         }.width('100%').backgroundColor(CARD).borderRadius(16)
-      })
+      },(o:DraftOperation)=>JSON.stringify(o))
       if (this.flow.rows.length) {
         SectionTitle({title:'时间安排',small:true})
         Column({space:4}) {
@@ -238,7 +239,8 @@ export struct Preview {
         else {Empty({title:'暂未生成预览'})}
       }.layoutWeight(1).width('100%').align(Alignment.Top).enabled(!this.flow.busy).scrollBar(BarState.Off)
       Column({space:8}) {
-        if (this.flow.draft?.operations.length || this.flow.draft?.plan) {
+        if (this.flow.draft?.operations.length || this.flow.draft?.plan ||
+          this.flow.draft?.ambiguities.some((q:Ambiguity)=>!!q.courseChange)) {
           Row({space:4}) {
             if (this.flow.record.previous) {
               IconButton({icon:$r('app.media.ic_undo'),label:'撤销上次修改',tint:INK,px:20,

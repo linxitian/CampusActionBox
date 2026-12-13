@@ -115,8 +115,11 @@ class PreferencePatch(Strict):
 class Edit(Common):
     index: Index
     step: Index | None = None
+    slot: Index | None = None
     remove: bool = False
     replaceSteps: list[Part] | None = Field(default=None, max_length=30)
+    originalLocalDate: date | None = None
+    action: Literal["MOVE", "CANCEL"] | None = None
 
 
 class Refinement(Strict):

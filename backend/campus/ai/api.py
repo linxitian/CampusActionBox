@@ -174,7 +174,7 @@ async def refine_draft(request: Request):
         raise stale()
     payload = {
         "instruction": data.instruction,
-        "items": refine_context(data.draft),
+        "items": refine_context(data.draft, data.snapshot),
         **context(data.snapshot, None, False),
     }
     patch = await request.app.state.model.ask(Refinement, prompts.REFINE, payload)

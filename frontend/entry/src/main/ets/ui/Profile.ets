@@ -1,6 +1,6 @@
 import { Model } from '../app/Model'
 import { Totals, totals } from '../domain/Views'
-import { RootHeading, GUTTER, SECTION_GAP, BG, CARD, TEXT, SUB, LINE, BLUE, INK, MenuLine, IconButton, Metric } from './Kit'
+import { RootHeading, GUTTER, SECTION_GAP, BG, CARD, TEXT, SUB, LINE, BLUE, INK, DANGER, MenuLine, IconButton, Metric } from './Kit'
 
 @ComponentV2
 export struct Trend {
@@ -93,7 +93,12 @@ export struct Profile {
   build() {
     Column() {
       RootHeading({text:'我的',subtitle:'本月完成 '+this.vm.stats.month+' 项  ·  累计完成 '+this.vm.stats.steps+' 个步骤'}) {
-        IconButton({icon:$r('app.media.ic_bell'),label:'提醒中心',press:()=>this.vm.go('reminders')})
+        Stack({alignContent:Alignment.TopEnd}) {
+          IconButton({icon:$r('app.media.ic_bell'),label:'提醒中心',press:()=>this.vm.go('reminders')})
+          if (this.vm.unreadAlert) {
+            Circle({width:8,height:8}).fill(DANGER).margin({top:9,right:9}).hitTestBehavior(HitTestMode.None)
+          }
+        }
       }
       Scroll() {
         Column({space:SECTION_GAP}) {

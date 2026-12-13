@@ -36,7 +36,7 @@ export struct Today {
         }})
         Stack({alignContent:Alignment.TopEnd}) {
           IconButton({icon:$r('app.media.ic_bell'),label:'提醒中心',press:()=>this.vm.go('reminders')})
-          if (this.vm.data.reminders.some(r=>r.desired==='SCHEDULED' && !r.readAt && r.at<=this.vm.now)) {
+          if (this.vm.unreadAlert) {
             Circle({width:8,height:8}).fill(DANGER).margin({top:9,right:9}).hitTestBehavior(HitTestMode.None)
           }
         }

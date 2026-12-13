@@ -56,14 +56,6 @@ export struct Detail {
       block.status='ACTIVE'
     })
   }
-  removeSlot(b:Block):void {
-    const a=action(this.vm.data,'REMOVE_BLOCK','已移除这一次执行时间',b.id)
-    this.vm.commit(a,(s:State)=>{
-      const block=s.schedule.blocks.find(x=>x.id===b.id)
-      requireRule(block && block.mobility!=='IMMUTABLE','无法移除这个时段')
-      block.status='CANCELLED'
-    })
-  }
   quick(b:Block):void {
     this.vm.quickSlot=b.id
     this.vm.quickStart=ms(b.startAt)

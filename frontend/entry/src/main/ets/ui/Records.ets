@@ -1,7 +1,7 @@
 import { setActual, eraseHistory } from '../domain/Lifecycle'
 import { numberField } from '../domain/Editor'
 import { Model, Route, action } from '../app/Model'
-import { title, dateTime, dayTitle, timeLabel, reasonText, duration, tasks } from '../domain/Views'
+import { title, dateTime, dayTitle, timeLabel, reasonText, duration, tasks, md } from '../domain/Views'
 import { dateKey, at, live, ms, hm, minuteOf, calendar, DAY, occupied } from '../domain/Time'
 import { parseDelta } from '../domain/Changes'
 import { Change, Completion, State } from '../domain/State'
@@ -102,9 +102,20 @@ export struct History {
           Trend({vm:this.vm,period:this.month?30:7})
           Search({value:this.q,placeholder:'搜索名称或日期，如 12-15'}).height(48).fontColor(TEXT).backgroundColor(CARD)
           .onChange((v:string)=>{this.q=v})
-          Row() {
+          Row({space:8}) {
             Text('显示步骤').fontSize(14).fontColor(TEXT)
             Toggle({type:ToggleType.Switch,isOn:this.showSteps}).onChange((v:boolean)=>{this.showSteps=v})
+            Button(this.day?md(this.day)+' ×':'按日期').height(36).fontSize(13)
+              .fontColor(this.day?INK:TEXT).backgroundColor(this.day?TINT:CARD)
+              .onClick(()=>{
+                if (this.day) {this.day='';return}
+                this.getUIContext().showDatePickerDialog({
+                  selected:new Date(at(dateKey(this.vm.now,this.vm.zone),720,this.vm.zone)),
+                  onAccept:(v:DatePickerResult)=>{
+                    this.day=String(v.year)+'-'+String((v.month as number)+1).padStart(2,'0')+'-'+String(v.day).padStart(2,'0')
+                  }
+                })
+              })
             Blank()
             Select(this.options()).value(this.vm.item(this.course)?.title||'所有课程')
             .onSelect((n:number)=>{this.course=this.vm.schedule.items.filter(i=>i.kind==='COURSE')[n-1]?.id ?? ''})
