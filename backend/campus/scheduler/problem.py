@@ -43,6 +43,7 @@ class Unit:
     kept: list[Span] = field(default_factory=list)
     old: list[Block] = field(default_factory=list)
     blocked: bool = False
+    early: bool = False
 
     @property
     def need(self) -> int:

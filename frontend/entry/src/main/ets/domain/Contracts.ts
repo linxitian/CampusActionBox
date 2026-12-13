@@ -196,6 +196,7 @@ export interface PlanResult {
   explanation: string
   warnings: Array<string>
   horizonDays?: number
+  replanMode?: string
 }
 
 export interface UpsertItem {

@@ -276,7 +276,7 @@ export class Client {
   }
   async plan(payload:PlanRequest,automatic:boolean=false):Promise<PlanResult> {
     const calc=copy(payload)
-    // Only constraints and stable identifiers are needed for deterministic scheduling.
+    // Keep personal text out of scheduling. The server reduces this further to anonymous workload aggregates for replan advice.
     for(const item of calc.snapshot.items) {
       item.title=item.id
       item.location=null

@@ -66,7 +66,7 @@ extend('Snapshot', dailyUsage=arr(ref('DailyUsage')))
 D['CourseChangeHint']=obj(dict(action=en('MOVE','CANCEL'), originalLocalDate=nul(DATE), startAt=nul(T), endAt=nul(T), location=nul(TXT)))
 extend('Ambiguity', proposedValue=TXT, courseChange=ref('CourseChangeHint'))
 extend('Draft', temporaryPreferences=nul(ref('Preferences')), notices=arr(TXT), autoEstimateItemIds=arr(ID))
-extend('PlanResult', horizonDays=integer(1,30))
+extend('PlanResult', horizonDays=integer(1,30), replanMode=en('ASSISTED','RULES','DEVICE'))
 extend('ValidateRequest', affectedItemIds=arr(ID))
 api={'openapi':'3.1.0','info':{'title':'CampusActionBox Compute API','version':'development','description':'Local-first; server returns proposals only.'},'servers':[{'url':'/api/v1','description':'Configure actual endpoint locally'}],'paths':{},'components':{'schemas':D,'securitySchemes':{'BearerAuth':{'type':'http','scheme':'bearer'}}},'security':[{'BearerAuth':[]}]}
 def endpoint(path,op,req,res,ctype='application/json',method='post',public=False):

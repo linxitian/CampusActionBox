@@ -60,11 +60,14 @@ worker:
   if released free: include unscheduled and high-risk candidates
   if preferences changed: inspect relevant horizon
   try direct -> dependencies/day -> broader horizon, preserve unrelated plans
+  get optional bounded model advice for affected automatic-priority units
   CP-SAT on latest snapshot; offline greedy if needed
   transaction: CAS revision & target versions; validate; apply diff
   reconcile reminders; update views; no self-trigger loop
   stale -> discard and bounded fresh retry
 ```
+自动重排先校验最新快照、扣除保留工作量，再向文字模型提供最多 16 个可调整单元的临时序号、剩余分钟、空档容量、依赖数量、截止余量及原时段数等统计。模型给出 0–10 的顺序建议，乘以 10 作为 H，相对中性值最多改变 5 分。7 分及以上在软偏好层增加少量延后成本。用户指定优先级的单元不参与。模型不能生成或决定时间、修改权限、工作量、截止或依赖。模型禁用、忙碌、超时（3.5 秒）或建议不合法时，仍使用原规则求解。规划接口和自动重排共用服务端与客户端结果校验。
+
 离线拓扑 ready 集合按风险、优先级、截止、稳定ID排序，在真实空档按偏好/保留/碎片成本最佳适配，更新预算；依赖完整、所有硬约束同主规划；失败不破坏无冲突旧计划。不是全局最优，网络恢复仅有实质改善时重优化。完成先本地状态、完成事件、释放、提醒/outbox事务；撤销补偿基于现状重排，不覆盖后来的修改。
 
 ## 6. 动态课表和统计

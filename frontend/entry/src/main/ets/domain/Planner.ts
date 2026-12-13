@@ -264,10 +264,10 @@ export function offline(request:PlanRequest):PlanResult {
     const operations=diff(p,data)
     const pending=unscheduled(p,data)
     return {...base,solverStatus:'FALLBACK',operations,unscheduled:pending,
-      explanation:'依据本机课表和作息调整了 '+operations.length+' 个时段，'+pending.length+' 项尚需安排。',warnings:[]}
+      replanMode:'DEVICE',explanation:'依据本机课表和作息调整了 '+operations.length+' 个时段，'+pending.length+' 项尚需安排。',warnings:[]}
   } catch (_) {
     return {...base,solverStatus:'UNKNOWN',operations:[],unscheduled:unscheduled(p,new Map()),
-      explanation:'当前条件下无法生成可用方案，已保留原安排。',warnings:['请核对锁定时段和前置依赖']}
+      replanMode:'DEVICE',explanation:'当前条件下无法生成可用方案，已保留原安排。',warnings:['请核对锁定时段和前置依赖']}
   }
 }
 

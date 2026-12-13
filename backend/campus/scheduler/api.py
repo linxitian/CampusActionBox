@@ -3,25 +3,41 @@ from starlette.concurrency import run_in_threadpool
 
 from ..boundary import Failure, PREFIX, read_json, result
 from ..dto import PlanRequest, PlanResult, ValidateRequest, ValidationResult
+from .advisor import advise
 from .problem import Problem
-from .solver import solve
+from .solver import solve_problem
 from .validate import validate_result
 
 router = APIRouter(prefix=PREFIX)
 
 
-async def compute(request: Request, payload: PlanRequest) -> PlanResult:
+async def compute(request: Request, payload: PlanRequest, *, automatic: bool = False) -> PlanResult:
     gate = request.app.state.solver_gate
     if gate.locked():
         raise Failure(429, "SOLVER_BUSY", "规划服务正在处理其他请求，请稍后再试。")
     async with gate:
-        return await run_in_threadpool(solve, payload)
+        problem = await run_in_threadpool(Problem, payload)
+    # A slow model must not hold the solver pool or see malformed requests.
+    guidance = await advise(problem, request.app.state.model) if automatic else ""
+    if gate.locked():
+        raise Failure(429, "SOLVER_BUSY", "规划服务正在处理其他请求，请稍后再试。")
+    async with gate:
+        plan = await run_in_threadpool(solve_problem, problem)
+    if automatic:
+        plan.replanMode = "ASSISTED" if guidance else "RULES"
+        label = f"AI 参考{guidance}建议了安排顺序。" if guidance else "已按排程规则核对。"
+        plan.explanation = label + plan.explanation
+    return plan
 
 
 @router.post("/schedule/plan")
-@router.post("/schedule/replan")
 async def schedule(request: Request):
     return result(await compute(request, await read_json(request, PlanRequest)))
+
+
+@router.post("/schedule/replan")
+async def replan(request: Request):
+    return result(await compute(request, await read_json(request, PlanRequest), automatic=True))
 
 
 @router.post("/schedule/validate")

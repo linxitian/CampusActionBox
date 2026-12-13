@@ -184,6 +184,7 @@ class PlanResult(Wire):
     explanation: str
     warnings: list[str]
     horizonDays: Annotated[int, Field(ge=1, le=30)] | None = None
+    replanMode: Literal['ASSISTED', 'RULES', 'DEVICE'] | None = None
 
 class UpsertItem(Wire):
     op: Literal['UPSERT_ITEM']

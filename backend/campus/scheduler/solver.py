@@ -46,6 +46,8 @@ def _quality(p: Problem, slots: Placement) -> tuple[int, ...]:
         changes += max(len(old), len(times)) - len(set(times) & set(old))
         for a, b in times:
             comfort += 300 + abs(u.policy.preferredMinutes - (b - a)) + (a - p.start) // 60
+            if u.early:
+                comfort += (a - p.start) // 300
             for d in p.days:
                 if d.start <= a < d.end:
                     comfort -= max((w for l, r, w in d.preferred if l <= a and b <= r), default=0)
@@ -68,7 +70,11 @@ def _hint(model, sessions, slots, p):
 
 
 def solve(request: PlanRequest, seconds: float | None = None, *, force_fallback: bool = False):
-    p = Problem(request)
+    return solve_problem(Problem(request), seconds, force_fallback=force_fallback)
+
+
+def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: bool = False):
+    request = p.request
     if seconds is None:
         seconds = 10 if request.reason in ("INITIAL", "MANUAL") else 3
     if force_fallback or seconds <= 0:
@@ -158,6 +164,11 @@ def solve(request: PlanRequest, seconds: float | None = None, *, force_fallback:
             model.add(offset == 0).only_enforce_if(~off_grid)
             # Minute-exact starts stay available for true non-grid boundaries and narrow slots.
             comfort.extend([360 * on, 2 * mismatch, 15 * off_grid, a])
+            if u.early:
+                # A small preference for an earlier start, after coverage and stability.
+                delay = model.new_int_var(0, span // 5, "")
+                model.add_division_equality(delay, a, 5)
+                comfort.append(delay)
         weight = u.score + 1
         used = sum(x.length for x in sessions[key])
         model.add(used <= u.need)
