@@ -1,0 +1,5 @@
+PASS SQLite: 19 tables, integrity, foreign keys, time check, duplicate completion, revoke/recomplete
+PASS 13 API paths, 45 component schemas, local references, 3 typed examples
+PASS 3 interval fixtures, 2 DAG fixtures
+PASS example plan plus 3 negative cases: stale, protected, overlap
+LIMIT: contract/reference subset only; no full OpenAPI validator, CP-SAT solver, ArkData/ArkTS or emulator execution.

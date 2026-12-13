@@ -1,0 +1,1881 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/Preferences",
+  "$defs": {
+    "Interval": {
+      "type": "object",
+      "properties": {
+        "startAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "startAt",
+        "endAt"
+      ],
+      "additionalProperties": false
+    },
+    "SessionPolicy": {
+      "type": "object",
+      "properties": {
+        "splittable": {
+          "type": "boolean"
+        },
+        "minMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preferredMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxMinutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "splittable",
+        "minMinutes",
+        "preferredMinutes",
+        "maxMinutes"
+      ],
+      "additionalProperties": false
+    },
+    "Item": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "COURSE",
+            "FIXED",
+            "FLEXIBLE",
+            "PROJECT"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "relatedCourseId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PENDING",
+            "IN_PROGRESS",
+            "COMPLETED",
+            "CANCELLED",
+            "ARCHIVED"
+          ]
+        },
+        "deadlineAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "estimatedMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remainingMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "prioritySource": {
+          "type": "string",
+          "enum": [
+            "AUTO",
+            "USER"
+          ]
+        },
+        "sessionPolicy": {
+          "$ref": "#/$defs/SessionPolicy"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "earliestStartAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executionWindows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Interval"
+          }
+        },
+        "reminderMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 43200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "importance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "description",
+        "location",
+        "relatedCourseId",
+        "status",
+        "deadlineAt",
+        "estimatedMinutes",
+        "remainingMinutes",
+        "priority",
+        "prioritySource",
+        "sessionPolicy",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "Step": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "estimatedMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "remainingMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PENDING",
+            "IN_PROGRESS",
+            "COMPLETED",
+            "CANCELLED"
+          ]
+        },
+        "deadlineAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionPolicy": {
+          "$ref": "#/$defs/SessionPolicy"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "earliestStartAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executionWindows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Interval"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "itemId",
+        "title",
+        "description",
+        "estimatedMinutes",
+        "remainingMinutes",
+        "status",
+        "deadlineAt",
+        "sessionPolicy",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "Dependency": {
+      "type": "object",
+      "properties": {
+        "predecessorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "successorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "predecessorId",
+        "successorId"
+      ],
+      "additionalProperties": false
+    },
+    "Block": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "stepId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "mobility": {
+          "type": "string",
+          "enum": [
+            "IMMUTABLE",
+            "MOVABLE",
+            "LOCKED"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "AI",
+            "USER",
+            "COURSE"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ACTIVE",
+            "INVALIDATED",
+            "COMPLETED",
+            "CANCELLED",
+            "BLOCKED"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "itemId",
+        "stepId",
+        "startAt",
+        "endAt",
+        "mobility",
+        "source",
+        "status",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "CourseRule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "semesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "weekday": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+        },
+        "startPeriod": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endPeriod": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "weeks": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 53
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "teacher": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "itemId",
+        "semesterId",
+        "weekday",
+        "startPeriod",
+        "endPeriod",
+        "weeks",
+        "teacher",
+        "location",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "CourseException": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "originalLocalDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "CANCEL",
+            "MOVE"
+          ]
+        },
+        "startAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "ruleId",
+        "originalLocalDate",
+        "action",
+        "startAt",
+        "endAt",
+        "location",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "Period": {
+      "type": "object",
+      "properties": {
+        "periodNo": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "startMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        },
+        "endMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "periodNo",
+        "startMinute",
+        "endMinute"
+      ],
+      "additionalProperties": false
+    },
+    "Semester": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "week1Monday": {
+          "type": "string",
+          "format": "date"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "weekCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 53
+        },
+        "periods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Period"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "week1Monday",
+        "timezone",
+        "weekCount",
+        "periods"
+      ],
+      "additionalProperties": false
+    },
+    "AvailabilityRule": {
+      "type": "object",
+      "properties": {
+        "weekday": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "localDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        },
+        "endMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "AVAILABLE",
+            "PROTECTED",
+            "PREFERRED"
+          ]
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "weekday",
+        "localDate",
+        "startMinute",
+        "endMinute",
+        "kind",
+        "weight",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "Preferences": {
+      "type": "object",
+      "properties": {
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AvailabilityRule"
+          }
+        },
+        "maxDailyTaskMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "breakMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minSessionMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preferredSessionMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preserveExistingPlans": {
+          "type": "boolean"
+        },
+        "bufferMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "maxSessionMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "defaultSplittable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "timezone",
+        "rules",
+        "maxDailyTaskMinutes",
+        "breakMinutes",
+        "minSessionMinutes",
+        "preferredSessionMinutes",
+        "preserveExistingPlans"
+      ],
+      "additionalProperties": false
+    },
+    "Snapshot": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "now": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "horizonEnd": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "preferences": {
+          "$ref": "#/$defs/Preferences"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Step"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "semesters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Semester"
+          }
+        },
+        "courseRules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CourseRule"
+          }
+        },
+        "courseExceptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CourseException"
+          }
+        },
+        "dailyUsage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DailyUsage"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "now",
+        "horizonEnd",
+        "preferences",
+        "items",
+        "steps",
+        "dependencies",
+        "blocks",
+        "semesters",
+        "courseRules",
+        "courseExceptions"
+      ],
+      "additionalProperties": false
+    },
+    "Ambiguity": {
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "proposedValue": {
+          "type": "string"
+        },
+        "courseChange": {
+          "$ref": "#/$defs/CourseChangeHint"
+        }
+      },
+      "required": [
+        "targetId",
+        "field",
+        "message",
+        "blocking"
+      ],
+      "additionalProperties": false
+    },
+    "Unscheduled": {
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "stepId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remainingMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "NO_WINDOW",
+            "DEADLINE_PASSED",
+            "DEPENDENCY",
+            "DAILY_LIMIT",
+            "LOCK_CONFLICT",
+            "OUTSIDE_HORIZON",
+            "SOLVER_LIMIT",
+            "MISSING_DATA"
+          ]
+        }
+      },
+      "required": [
+        "itemId",
+        "stepId",
+        "remainingMinutes",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "CreateBlock": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "CREATE_BLOCK"
+        },
+        "block": {
+          "$ref": "#/$defs/Block"
+        }
+      },
+      "required": [
+        "op",
+        "block"
+      ],
+      "additionalProperties": false
+    },
+    "MoveBlock": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "MOVE_BLOCK"
+        },
+        "blockId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "startAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "op",
+        "blockId",
+        "expectedRevision",
+        "startAt",
+        "endAt"
+      ],
+      "additionalProperties": false
+    },
+    "RemoveBlock": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "REMOVE_BLOCK"
+        },
+        "blockId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "op",
+        "blockId",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "ScheduleOperation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CreateBlock"
+        },
+        {
+          "$ref": "#/$defs/MoveBlock"
+        },
+        {
+          "$ref": "#/$defs/RemoveBlock"
+        }
+      ]
+    },
+    "PlanRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "INITIAL",
+            "TASK_COMPLETED",
+            "TASK_REOPENED",
+            "STEP_COMPLETED",
+            "ITEM_CHANGED",
+            "COURSE_CHANGED",
+            "FIXED_CHANGED",
+            "PREFERENCE_CHANGED",
+            "EXPIRED",
+            "APP_RESUMED",
+            "MANUAL"
+          ]
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "affectedItemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "baseRevision",
+        "reason",
+        "snapshot",
+        "affectedItemIds"
+      ],
+      "additionalProperties": false
+    },
+    "PlanResult": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "solverStatus": {
+          "type": "string",
+          "enum": [
+            "OPTIMAL",
+            "FEASIBLE",
+            "FALLBACK",
+            "UNKNOWN",
+            "INFEASIBLE"
+          ]
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScheduleOperation"
+          }
+        },
+        "unscheduled": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Unscheduled"
+          }
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "horizonDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "requestId",
+        "baseRevision",
+        "solverStatus",
+        "operations",
+        "unscheduled",
+        "explanation",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "UpsertItem": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "UPSERT_ITEM"
+        },
+        "value": {
+          "$ref": "#/$defs/Item"
+        },
+        "expectedRevision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "value",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "UpsertStep": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "UPSERT_STEP"
+        },
+        "value": {
+          "$ref": "#/$defs/Step"
+        },
+        "expectedRevision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "value",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "UpsertBlock": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "UPSERT_BLOCK"
+        },
+        "value": {
+          "$ref": "#/$defs/Block"
+        },
+        "expectedRevision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "value",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "UpsertCourseRule": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "UPSERT_COURSE_RULE"
+        },
+        "value": {
+          "$ref": "#/$defs/CourseRule"
+        },
+        "expectedRevision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "value",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "UpsertCourseException": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "UPSERT_COURSE_EXCEPTION"
+        },
+        "value": {
+          "$ref": "#/$defs/CourseException"
+        },
+        "expectedRevision": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "value",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "DeleteDraftObject": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "DELETE_OBJECT"
+        },
+        "targetType": {
+          "type": "string",
+          "enum": [
+            "ITEM",
+            "STEP",
+            "BLOCK",
+            "COURSE_RULE",
+            "COURSE_EXCEPTION"
+          ]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "op",
+        "targetType",
+        "targetId",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "DraftOperation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UpsertItem"
+        },
+        {
+          "$ref": "#/$defs/UpsertStep"
+        },
+        {
+          "$ref": "#/$defs/UpsertBlock"
+        },
+        {
+          "$ref": "#/$defs/UpsertCourseRule"
+        },
+        {
+          "$ref": "#/$defs/UpsertCourseException"
+        },
+        {
+          "$ref": "#/$defs/DeleteDraftObject"
+        }
+      ]
+    },
+    "Draft": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "draftRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DraftOperation"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        },
+        "dependencyReplaceItemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "ambiguities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ambiguity"
+          }
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "temporaryPreferences": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Preferences"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "autoEstimateItemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "required": [
+        "id",
+        "baseRevision",
+        "draftRevision",
+        "operations",
+        "dependencies",
+        "dependencyReplaceItemIds",
+        "ambiguities",
+        "plan",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "TextInput": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "referenceAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "requestId",
+        "text",
+        "referenceAt",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "ImportMultipart": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string"
+        },
+        "referenceAt": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": "string",
+          "description": "Serialized Snapshot JSON"
+        },
+        "images": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "format": "binary"
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "snapshot",
+        "images"
+      ],
+      "additionalProperties": false
+    },
+    "RefineRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "draft": {
+          "$ref": "#/$defs/Draft"
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "requestId",
+        "draft",
+        "instruction",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "BreakdownRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "item": {
+          "$ref": "#/$defs/Item"
+        },
+        "preferences": {
+          "$ref": "#/$defs/Preferences"
+        }
+      },
+      "required": [
+        "requestId",
+        "item",
+        "preferences"
+      ],
+      "additionalProperties": false
+    },
+    "BreakdownResult": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Step"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "steps",
+        "dependencies",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "EstimateRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "userEstimateMinutes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "historicalRatios": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "title",
+        "description",
+        "userEstimateMinutes",
+        "historicalRatios"
+      ],
+      "additionalProperties": false
+    },
+    "EstimateResult": {
+      "type": "object",
+      "properties": {
+        "optimisticMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "likelyMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pessimisticMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "estimatedMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "PERT",
+            "USER",
+            "PERT_CALIBRATED"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "optimisticMinutes",
+        "likelyMinutes",
+        "pessimisticMinutes",
+        "estimatedMinutes",
+        "method",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "PreferenceRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "current": {
+          "$ref": "#/$defs/Preferences"
+        }
+      },
+      "required": [
+        "requestId",
+        "text",
+        "current"
+      ],
+      "additionalProperties": false
+    },
+    "PreferenceResult": {
+      "type": "object",
+      "properties": {
+        "proposed": {
+          "$ref": "#/$defs/Preferences"
+        },
+        "ambiguities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ambiguity"
+          }
+        }
+      },
+      "required": [
+        "proposed",
+        "ambiguities"
+      ],
+      "additionalProperties": false
+    },
+    "ValidateRequest": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "result": {
+          "$ref": "#/$defs/PlanResult"
+        },
+        "affectedItemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "required": [
+        "snapshot",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "ValidationResult": {
+      "type": "object",
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "valid",
+        "errors"
+      ],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "code",
+        "message",
+        "retryable",
+        "details"
+      ],
+      "additionalProperties": false
+    },
+    "Health": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vision": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "boolean"
+        },
+        "solver": {
+          "type": "boolean"
+        },
+        "maxImages": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxImageBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxHorizonDays": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "contractVersion",
+        "vision",
+        "text",
+        "solver",
+        "maxImages",
+        "maxImageBytes",
+        "maxHorizonDays"
+      ],
+      "additionalProperties": false
+    },
+    "DailyUsage": {
+      "type": "object",
+      "properties": {
+        "localDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "localDate",
+        "minutes"
+      ],
+      "additionalProperties": false
+    },
+    "CourseChangeHint": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "MOVE",
+            "CANCEL"
+          ]
+        },
+        "originalLocalDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endAt": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "originalLocalDate",
+        "startAt",
+        "endAt",
+        "location"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "校园行动箱"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "管理校园日程和学习计划"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "校园行动箱"
+    },
+    {
+      "name": "form_name",
+      "value": "接下来"
+    },
+    {
+      "name": "form_description",
+      "value": "下一项课程、安排与近期截止"
+    }
+  ]
+}

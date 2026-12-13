@@ -1,0 +1,18 @@
+{
+  "forms": [
+    {
+      "name": "NextAction",
+      "displayName": "$string:form_name",
+      "description": "$string:form_description",
+      "src": "./ets/form/NextAction.ets",
+      "uiSyntax": "arkts",
+      "isDefault": true,
+      "isDynamic": true,
+      "colorMode": "auto",
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "2*4",
+      "supportDimensions": ["2*4"]
+    }
+  ]
+}

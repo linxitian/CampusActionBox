@@ -1,0 +1,17 @@
+{
+  "requestId": "r1",
+  "baseRevision": 7,
+  "solverStatus": "FEASIBLE",
+  "operations": [
+    {
+      "op": "MOVE_BLOCK",
+      "blockId": "report-b",
+      "expectedRevision": 1,
+      "startAt": "2026-11-30T13:00:00+08:00",
+      "endAt": "2026-11-30T14:00:00+08:00"
+    }
+  ],
+  "unscheduled": [],
+  "explanation": "保留课程和班会，报告移到午餐后。",
+  "warnings": []
+}

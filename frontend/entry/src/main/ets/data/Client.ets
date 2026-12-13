@@ -1,0 +1,219 @@
+import { common } from '@kit.AbilityKit'
+import { http } from '@kit.NetworkKit'
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
+import { cryptoFramework } from '@kit.CryptoArchitectureKit'
+import { util } from '@kit.ArkTS'
+import { Capabilities, Draft, PlanRequest, PlanResult, Preferences, PreferenceRequest,
+  PreferenceResult, RefineRequest, Snapshot, TextInput, Error as WireError } from '../domain/Contracts'
+import { matches } from '../domain/Shapes'
+import { DraftRecord, copy } from '../domain/State'
+import { iso } from '../domain/Time'
+
+interface Access {
+  base:string
+  token:string
+}
+
+export async function readBytes(path:string,max:number):Promise<ArrayBuffer> {
+  const f=await fs.open(path,fs.OpenMode.READ_ONLY)
+  try {
+    const n=(await fs.stat(f.fd)).size
+    if (n>max || n<1) throw Error('文件为空或超过大小限制')
+    const buffer=new ArrayBuffer(n)
+    const length=await fs.read(f.fd,buffer)
+    if (length!==n) throw Error('文件读取不完整，请重新选择')
+    return buffer
+  } finally {
+    await fs.close(f)
+  }
+}
+
+export async function writeBytes(path:string,content:ArrayBuffer|string):Promise<void> {
+  const f=await fs.open(path,fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC)
+  try {
+    const bytes=typeof content==='string'?new util.TextEncoder().encodeInto(content).buffer as ArrayBuffer:content
+    if (await fs.write(f.fd,bytes)!==bytes.byteLength) throw Error('文件写入不完整，请重试')
+    await fs.fsync(f.fd)
+  } finally {
+    await fs.close(f)
+  }
+}
+
+function mimeOf(buffer:ArrayBuffer):string {
+  const b=new Uint8Array(buffer)
+  if(b[0]===0x89 && b[1]===0x50 && b[2]===0x4e && b[3]===0x47) return 'image/png'
+  if(b[0]===0xff && b[1]===0xd8) return 'image/jpeg'
+  if(b[0]===82 && b[1]===73 && b[8]===87 && b[9]===69) return 'image/webp'
+  throw Error('请选择 PNG、JPEG 或 WebP 截图')
+}
+
+export class Client {
+  private dir:string=''
+  private base:string=''
+  private token:string=''
+  configured():boolean {return this.base.length>0 && this.token.length>0}
+  address():string {return this.base}
+
+  async init(context:common.UIAbilityContext):Promise<void> {
+    this.dir=context.filesDir
+    const file=this.dir+'/campus-client.json'
+    if (!await fs.access(file)) return
+    const local=JSON.parse(await fs.readText(file)) as Access
+    this.configure(local.base,local.token)
+  }
+  configure(base:string,token:string):void {
+    const clean=base.trim().replace(/\/+$/,'')
+    if (!/^(https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]+)?)(\/[\w./-]+)?$/.test(clean)) {
+      throw Error('请使用 HTTPS 地址或本机调试回环地址')
+    }
+    if (!token.trim()) throw Error('请填写访问令牌')
+    this.base=clean
+    this.token=token.trim()
+  }
+  async save(base:string,token:string):Promise<Capabilities> {
+    const candidate=new Client()
+    const value=token || (base===this.base?this.token:'')
+    candidate.configure(base,value)
+    const result=await candidate.capabilities()
+    const access:Access={base:candidate.base,token:candidate.token}
+    const path=this.dir+'/campus-client.json'
+    try {
+      await writeBytes(path+'.next',JSON.stringify(access))
+      await fs.rename(path+'.next',path)
+    } catch (_) {
+      await fs.unlink(path+'.next').catch(()=>{})
+      throw Error('未能保存连接，原设置保持不变')
+    }
+    this.configure(access.base,access.token)
+    return result
+  }
+
+  async forgetConnection():Promise<void> {
+    const file=this.dir+'/campus-client.json'
+    this.base=''
+    this.token=''
+    if (await fs.access(file)) await fs.unlink(file)
+    if (await fs.access(file+'.next'))await fs.unlink(file+'.next')
+  }
+
+  async discardUnused(kept:Set<string>,avatar:string):Promise<number> {
+    if (!this.dir) throw Error('本地文件目录暂时无法使用')
+    if (avatar) kept.add(new fileUri.FileUri(avatar).path)
+    let n=0
+    for (const name of await fs.listFile(this.dir)) {
+      if (!/^source-[0-9a-f-]+\.(png|jpeg|webp)$/i.test(name)) continue
+      const path=this.dir+'/'+name
+      if (!kept.has(path)) {
+        await this.removeImage(path)
+        n++
+      }
+    }
+    return n
+  }
+
+  async saveImage(uri:string,id:string):Promise<string> {
+    const bytes=await readBytes(uri,10*1024*1024)
+    const type=mimeOf(bytes).split('/')[1]
+    const path=this.dir+'/source-'+id+'.'+type
+    await writeBytes(path,bytes)
+    return path
+  }
+  async removeImage(path:string):Promise<void> {
+    if (path.startsWith(this.dir+'/source-') && !path.slice(this.dir.length+1).includes('/') && await fs.access(path)) {
+      await fs.unlink(path)
+    }
+  }
+  async hash(d:DraftRecord):Promise<string> {
+    const md=cryptoFramework.createMd('SHA256')
+    const encoder=new util.TextEncoder()
+    await md.update({data:encoder.encodeInto(d.text.trim()+'|'+(d.referenceAt ?? '')+'|'+d.images.length)})
+    for (const path of d.images) {
+      const bytes=await readBytes(path,10*1024*1024)
+      await md.update({data:encoder.encodeInto('|'+bytes.byteLength+'|')})
+      await md.update({data:new Uint8Array(bytes)})
+    }
+    const raw=await md.digest()
+    return new util.Base64Helper().encodeToStringSync(raw.data)
+  }
+
+  private async request<T>(path:string,body:string='',form:http.MultiFormData[]=[]):Promise<T> {
+    if (!this.configured()) throw Error('请在「设置与个人偏好」中连接 AI 服务')
+    const req=http.createHttp()
+    const options:http.HttpRequestOptions={
+      method:body || form.length ? http.RequestMethod.POST:http.RequestMethod.GET,
+      header:{'Content-Type':form.length?'multipart/form-data':'application/json','Authorization':'Bearer '+this.token},
+      expectDataType:http.HttpDataType.STRING,usingCache:false,connectTimeout:5000,
+      readTimeout:path.startsWith('/schedule')?16000:120000,maxLimit:4*1024*1024
+    }
+    if (form.length) options.multiFormDataList=form
+    else if (body) options.extraData=body
+    let response:http.HttpResponse
+    try {
+      response=await req.request(this.base+path,options)
+    } catch (err) {
+      throw Error('暂时无法连接计算服务，请检查网络后重试')
+    } finally {
+      req.destroy()
+    }
+    if (response.responseCode!==200) {
+      let message='服务返回异常，请重试'
+      try {
+        const wire=JSON.parse(response.result as string) as WireError
+        if (wire.message) message=wire.message.slice(0,180)
+      } catch (_) {}
+      throw Error(message)
+    }
+    const result=JSON.parse(response.result as string) as T
+    const schema=path==='/capabilities'?'Capabilities':path.startsWith('/schedule/')?'PlanResult':
+      path==='/ai/preferences/parse'?'PreferenceResult':'Draft'
+    if (!matches(result,schema)) throw Error('服务返回的数据格式有误，原内容已保留')
+    return result
+  }
+
+  async capabilities():Promise<Capabilities> {return this.request<Capabilities>('/capabilities')}
+
+  async analyze(d:DraftRecord,s:Snapshot,requestId:string):Promise<Draft> {
+    if (!d.images.length) {
+      const payload:TextInput={requestId:requestId,text:d.text,referenceAt:d.referenceAt?iso(d.referenceAt):null,snapshot:s}
+      return this.request<Draft>('/ai/import/analyze',JSON.stringify(payload))
+    }
+    const form:http.MultiFormData[]=[
+      {name:'requestId',contentType:'text/plain',data:requestId},
+      {name:'snapshot',contentType:'application/json',data:JSON.stringify(s)},
+      {name:'text',contentType:'text/plain',data:d.text}
+    ]
+    if (d.referenceAt) form.push({name:'referenceAt',contentType:'text/plain',data:iso(d.referenceAt)})
+    for (const path of d.images) {
+      const data=await readBytes(path,10*1024*1024)
+      const type=mimeOf(data)
+      form.push({name:'images',contentType:type,remoteFileName:'image-'+form.length+'.'+type.split('/')[1],data:data})
+    }
+    return this.request<Draft>('/ai/import/analyze','',form)
+  }
+  async refine(d:Draft,s:Snapshot,instruction:string,requestId:string):Promise<Draft> {
+    const payload:RefineRequest={requestId:requestId,snapshot:s,draft:d,instruction:instruction}
+    return this.request<Draft>('/ai/draft/refine',JSON.stringify(payload))
+  }
+  async plan(payload:PlanRequest,automatic:boolean=false):Promise<PlanResult> {
+    const calc=copy(payload)
+    // Only constraints and stable identifiers are needed for deterministic scheduling.
+    for(const item of calc.snapshot.items) {
+      item.title=item.id
+      item.location=null
+      item.description=''
+    }
+    for(const step of calc.snapshot.steps) {
+      step.title=step.id
+      step.description=''
+    }
+    for(const rule of calc.snapshot.courseRules) {rule.teacher=null;rule.location=null}
+    for(const change of calc.snapshot.courseExceptions) change.location=null
+    for(const term of calc.snapshot.semesters) term.name=term.id
+    for(const rule of calc.snapshot.preferences.rules) rule.reason=''
+    return this.request<PlanResult>(automatic?'/schedule/replan':'/schedule/plan',JSON.stringify(calc))
+  }
+  async parse(text:string,p:Preferences,requestId:string):Promise<PreferenceResult> {
+    const payload:PreferenceRequest={requestId:requestId,current:p,text:text}
+    return this.request<PreferenceResult>('/ai/preferences/parse',JSON.stringify(payload))
+  }
+}

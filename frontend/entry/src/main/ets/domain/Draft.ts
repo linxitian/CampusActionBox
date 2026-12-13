@@ -1,0 +1,216 @@
+import type {
+  Item, Step, Block, CourseRule, Draft, DraftOperation, DeleteDraftObject, UpsertItem, UpsertBlock,
+  UpsertStep, UpsertCourseRule, UpsertCourseException, PlanRequest
+} from './Contracts'
+import { snapshot, copy } from './State'
+import type { DraftRecord, State, Action } from './State'
+import { equal } from './Changes'
+import { cancel, removeStep } from './Lifecycle'
+import { requireRule, assertDomain } from './Rules'
+import { applyPlan, validatePlan } from './Planner'
+import { ms, iso, live, occupied } from './Time'
+
+export function draftItems(d:Draft):Item[] {
+  return d.operations.filter(x=>x.op==='UPSERT_ITEM').map(x=>(x as UpsertItem).value)
+}
+export function draftSteps(d:Draft,itemId:string):Step[] {
+  return d.operations.filter(x=>x.op==='UPSERT_STEP').map(x=>(x as UpsertStep).value).filter(x=>x.itemId===itemId)
+}
+export function draftRules(d:Draft,itemId:string):CourseRule[] {
+  return d.operations.filter(x=>x.op==='UPSERT_COURSE_RULE').map(x=>(x as UpsertCourseRule).value).filter(r=>r.itemId===itemId)
+}
+export function draftBlocks(d:Draft,itemId:string):Block[] {
+  return d.operations.filter(x=>x.op==='UPSERT_BLOCK').map(x=>(x as UpsertBlock).value).filter(b=>b.itemId===itemId)
+}
+export function targetId(o:DraftOperation):string {
+  if ('targetId' in o) return o.targetId
+  if ('itemId' in o.value) return o.value.itemId
+  return o.value.id
+}
+export function drop(d:Draft,id:string):void {
+  d.plan=null
+  const steps=new Set(draftSteps(d,id).map(x=>x.id))
+  const rules=new Set(draftRules(d,id).map(r=>r.id))
+  d.operations=d.operations.filter(o=>targetId(o)!==id && !(o.op==='UPSERT_COURSE_EXCEPTION' &&
+    rules.has((o as UpsertCourseException).value.ruleId)))
+  d.dependencies=d.dependencies.filter(e=>!steps.has(e.predecessorId) && !steps.has(e.successorId))
+  d.dependencyReplaceItemIds=d.dependencyReplaceItemIds.filter(x=>x!==id)
+  d.ambiguities=d.ambiguities.filter(a=>a.targetId!==id && !steps.has(a.targetId??'') && !rules.has(a.targetId??''))
+  for (const i of draftItems(d)) if (i.relatedCourseId===id) i.relatedCourseId=null
+}
+
+function upsert<T extends {id:string;revision:number}>(rows:T[],v:T,expected:number|null):void {
+  const n=rows.findIndex(x=>x.id===v.id)
+  if (expected===null) {
+    requireRule(n===-1 && v.revision===1,'存在重复条目，请重新识别')
+    rows.push(copy(v))
+  } else {
+    requireRule(n>=0 && rows[n].revision===expected,'预览中的对象已更改，请重新核对')
+    rows[n]=copy(v)
+  }
+}
+
+export function overlay(state:State,draft:Draft,now:number):State {
+  requireRule(draft.baseRevision===state.schedule.revision,'日程已更新，请重新生成预览')
+  requireRule(!draft.ambiguities.some(a=>a.blocking),'还有需要核对的字段')
+  const result=copy(state)
+  const s=result.schedule
+  const seen=new Set<string>()
+  for (const o of draft.operations) {
+    const k=('targetType' in o?o.targetType:o.op.slice(7))+':'+('targetId' in o?o.targetId:o.value.id)
+    requireRule(!seen.has(k),'同一对象出现重复修改')
+    seen.add(k)
+    switch (o.op) {
+      case 'UPSERT_ITEM': {
+        const v=(o as UpsertItem).value
+        const old=s.items.find(x=>x.id===v.id)
+        requireRule(v.status==='PENDING' && !old || old && live(old.status) && v.status===old.status &&
+          old.kind===v.kind,'不能通过识别更改完成状态或类别')
+        upsert(s.items,v,o.expectedRevision)
+        break
+      }
+      case 'UPSERT_STEP': {
+        const x=(o as UpsertStep).value
+        const old=s.steps.find(v=>v.id===x.id)
+        requireRule(old?old.itemId===x.itemId && old.status===x.status && live(x.status):x.status==='PENDING',
+          '步骤状态已变化')
+        upsert(s.steps,x,o.expectedRevision)
+        break
+      }
+      case 'UPSERT_BLOCK': {
+        const b=(o as UpsertBlock).value
+        const old=s.blocks.find(v=>v.id===b.id)
+        requireRule(b.status==='ACTIVE' && b.source!=='COURSE' && (!old ||
+          (occupied(old) && old.itemId===b.itemId && old.stepId===b.stepId && old.mobility===b.mobility &&
+           old.mobility!=='LOCKED')),'不能通过识别修改锁定或历史时间')
+        requireRule(ms(b.endAt)>now,'建议的时段已经结束')
+        upsert(s.blocks,b,o.expectedRevision)
+        break
+      }
+      case 'UPSERT_COURSE_RULE':
+        upsert(s.courseRules,(o as UpsertCourseRule).value,o.expectedRevision)
+        break
+      case 'UPSERT_COURSE_EXCEPTION':
+        upsert(s.courseExceptions,(o as UpsertCourseException).value,o.expectedRevision)
+        break
+      case 'DELETE_OBJECT': {
+        const op=o as DeleteDraftObject
+        const id=op.targetId
+        const rows=[s.items,s.steps,s.blocks,s.courseRules,s.courseExceptions][
+          ['ITEM','STEP','BLOCK','COURSE_RULE','COURSE_EXCEPTION'].indexOf(op.targetType)]
+        requireRule(rows && rows.some(x=>x.id===id && x.revision===op.expectedRevision),'取消对象已经更新')
+        if(op.targetType==='ITEM') cancel(result,id,now)
+        if(op.targetType==='STEP') removeStep(result,s.steps.find(v=>v.id===id)!,now)
+        if(op.targetType==='BLOCK') {
+          const b=s.blocks.find(v=>v.id===id)!
+          requireRule(b.mobility==='MOVABLE','不可删除受保护时段')
+          b.status='CANCELLED'
+        }
+        if(op.targetType==='COURSE_RULE') {
+          s.courseRules=s.courseRules.filter(x=>x.id!==id)
+          s.courseExceptions=s.courseExceptions.filter(x=>x.ruleId!==id)
+        }
+        if(op.targetType==='COURSE_EXCEPTION')s.courseExceptions=s.courseExceptions.filter(x=>x.id!==id)
+        break
+      }
+      default: throw Error('无法识别的草稿操作')
+    }
+  }
+  const stepMap=new Map(s.steps.map(x=>[x.id,x.itemId]))
+  const parents=new Set(draft.dependencyReplaceItemIds)
+  requireRule(draft.dependencies.every(e=>parents.has(stepMap.get(e.predecessorId) ?? '') &&
+    stepMap.get(e.predecessorId)===stepMap.get(e.successorId)),'依赖关系超出此次修改范围')
+  s.dependencies=s.dependencies.filter(e=>!parents.has(stepMap.get(e.predecessorId) ?? '')).concat(copy(draft.dependencies))
+  assertDomain(s)
+  return result
+}
+
+export function previewRequest(state:State,draft:Draft,now:number,requestId:string):PlanRequest {
+  const proposal=overlay(state,draft,now)
+  const s=snapshot(proposal,now,draft.plan?.horizonDays ?? 7)
+  if (draft.temporaryPreferences) s.preferences=copy(draft.temporaryPreferences)
+  return {requestId,baseRevision:s.revision,reason:draft.operations.length?'INITIAL':'MANUAL',snapshot:s,affectedItemIds:[]}
+}
+
+export function isManual(record:DraftRecord):boolean {
+  return record.manualPlan ?? (!record.images.length && !record.text && !record.hash)
+}
+
+export function confirmDraft(state:State,action:Action,record:DraftRecord):void {
+  const d=record.draft
+  requireRule(d && action.draftId===record.id && action.draftVersion===record.version &&
+    record.status==='READY' && equal(action.approvedDraft,record),'请确认最新预览')
+  requireRule(d.operations.length || isManual(record),'没有可导入的事项')
+  requireRule(d.plan && (d.operations.length || d.plan.operations.length),'没有需要保存的变化')
+  if (record.hash) requireRule(!state.sources.some(s=>s.hash===record.hash && Object.keys(state.sourceIds)
+    .some(k=>state.sourceIds[k]===s.id && !state.deleted[k])),'同一份内容已导入')
+  const proposed=overlay(state,d,action.at)
+  const req=previewRequest(state,d,action.at,d.plan.requestId)
+  applyPlan(proposed,req,d.plan,action.at)
+  if (d.operations.length) {
+    const kind=record.images.length?record.text?'MIXED':'IMAGE':'TEXT'
+    proposed.sources.push({id:record.id,hash:record.hash,kind,text:record.text,
+      images:state.options.keepImages?record.images:[],referenceAt:record.referenceAt,time:action.at})
+    for (const i of draftItems(d)) proposed.sourceIds[i.id]=record.id
+  }
+  state.schedule=proposed.schedule
+  state.sources=proposed.sources
+  state.sourceIds=proposed.sourceIds
+  state.deleted=proposed.deleted
+  state.lastPlan=d.plan
+  action.plan=d.plan
+  if(d.notices?.length) state.messages.push(...d.notices)
+}
+
+export interface DiffRow {
+  id:string
+  itemId:string
+  stepId:string|null
+  label:string
+  prior:string
+  startAt:string
+  endAt:string
+  mutable:boolean
+}
+export function previewRows(state:State,d:Draft):DiffRow[] {
+  const items=draftItems(d).concat(state.schedule.items)
+  const steps=d.operations.filter(o=>o.op==='UPSERT_STEP').map(o=>(o as UpsertStep).value).concat(state.schedule.steps)
+  const out:DiffRow[]=[]
+  function add(b:Block,a:string,z:string,mutable:boolean,old:string):void {
+    const name=steps.find(x=>x.id===b.stepId)?.title ?? items.find(i=>i.id===b.itemId)?.title ?? '已移除事项'
+    out.push({id:b.id,itemId:b.itemId,stepId:b.stepId,label:name,prior:old,startAt:a,endAt:z,mutable})
+  }
+  for (const o of d.operations) {
+    if (o.op==='UPSERT_BLOCK') {
+      const b=(o as UpsertBlock).value
+      const old=state.schedule.blocks.find(x=>x.id===b.id)
+      add(b,b.startAt,b.endAt,false,old?.startAt ?? '')
+    }
+  }
+  for (const o of d.plan?.operations ?? []) {
+    if ('block' in o) add(o.block,o.block.startAt,o.block.endAt,true,'')
+    else {
+      const old=state.schedule.blocks.find(b=>b.id===o.blockId)
+      if (old) add(old,'startAt' in o?o.startAt:'','endAt' in o?o.endAt:'','startAt' in o,old.startAt)
+    }
+  }
+  return out.sort((a,b)=>a.startAt && b.startAt?ms(a.startAt)-ms(b.startAt):a.label.localeCompare(b.label))
+}
+
+export function changeSlot(state:State,d:Draft,slot:string,start:number,end:number,now:number):void {
+  requireRule(d.plan,'请先生成建议时段')
+  const op=d.plan.operations.find(o=>'block' in o?o.block.id===slot:o.blockId===slot)
+  requireRule(op && ('block' in op || 'startAt' in op),'时段已变化')
+  const row='block' in op ? op.block:op
+  row.startAt=iso(start)
+  row.endAt=iso(end)
+  validatePlan(previewRequest(state,d,now,d.plan.requestId),d.plan)
+}
+
+export function editDependencies(d:Draft,stepId:string,ids:string[]):void {
+  const step=d.operations.filter(o=>o.op==='UPSERT_STEP').map(o=>(o as UpsertStep).value).find(s=>s.id===stepId)
+  requireRule(step,'未找到步骤')
+  if (!d.dependencyReplaceItemIds.includes(step.itemId)) d.dependencyReplaceItemIds.push(step.itemId)
+  d.dependencies=d.dependencies.filter(e=>e.successorId!==stepId)
+  for (const id of ids) d.dependencies.push({predecessorId:id,successorId:stepId})
+}

@@ -1,0 +1,108 @@
+{
+  "color": [
+    {
+      "name": "background",
+      "value": "#F5F5F7"
+    },
+    {
+      "name": "surface",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "accent",
+      "value": "#007AFF"
+    },
+    {
+      "name": "text",
+      "value": "#1D1D1F"
+    },
+    {
+      "name": "secondary",
+      "value": "#86868B"
+    },
+    {
+      "name": "divider",
+      "value": "#E5E5EA"
+    },
+    {
+      "name": "success",
+      "value": "#34C759"
+    },
+    {
+      "name": "warning",
+      "value": "#FF9500"
+    },
+    {
+      "name": "danger",
+      "value": "#FF453A"
+    },
+    {
+      "name": "start_window_background",
+      "value": "#F5F5F7"
+    },
+    {
+      "name": "muted",
+      "value": "#606774"
+    },
+    {
+      "name": "tint",
+      "value": "#EAF2FF"
+    },
+    {
+      "name": "ice",
+      "value": "#F0F5FF"
+    },
+    {
+      "name": "sky",
+      "value": "#AFD8FF"
+    },
+    {
+      "name": "frost",
+      "value": "#E6EDFF"
+    },
+    {
+      "name": "soft",
+      "value": "#F0F0F5"
+    },
+    {
+      "name": "ink",
+      "value": "#0A60DB"
+    },
+    {
+      "name": "rose",
+      "value": "#FFEBEE"
+    },
+    {
+      "name": "green",
+      "value": "#E0F6E7"
+    },
+    {
+      "name": "lilac",
+      "value": "#EEEAFE"
+    },
+    {
+      "name": "sand",
+      "value": "#FFF0D9"
+    },
+    {
+      "name": "overlay",
+      "value": "#F9FFFFFF"
+    },
+    {
+      "name": "action_fill",
+      "value": "#0068DC"
+    },
+    {
+      "name": "danger_text",
+      "value": "#BC2738"
+    },
+    {
+      "name": "aqua",
+      "value": "#DDF5F5"
+    },
+    {
+      "name": "blush",
+      "value": "#FFE7EE"
+    }
+  ]
+}

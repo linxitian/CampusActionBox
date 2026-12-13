@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+from fastapi import APIRouter, Request
+from pydantic import AwareDatetime, TypeAdapter, ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from ..boundary import PREFIX, Failure, read_json, result, decode, stale
+from ..config import MAX_IMAGE, MAX_IMAGES, MAX_JSON
+from ..dto import (
+    Snapshot,
+    TextInput,
+    BreakdownRequest,
+    BreakdownResult,
+    EstimateRequest,
+    EstimateResult,
+    PreferenceRequest,
+    PreferenceResult,
+    RefineRequest,
+    Draft,
+)
+from ..scheduler.api import compute
+from ..scheduler.timebox import zone, check
+from ..scheduler.ordering import estimate
+from . import prompts
+from .provider import Provider, prepare_image
+from .shapes import Findings, Parts, Three, PreferencePatch, Refinement
+from .semantics import breakdown, preferences
+from .drafts import create_draft, refine, refine_context, initial_request
+
+router = APIRouter(prefix=PREFIX + "/ai")
+
+
+async def inputs(request: Request) -> tuple[str, Snapshot, str, datetime | None, list[bytes]]:
+    path = request.url.path
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        if path.endswith(("/image", "/mixed")):
+            raise Failure(400, "IMAGE_REQUIRED", "请选择要识别的图片。")
+        data = await read_json(request, TextInput)
+        check(data.text.strip(), "请输入需要识别的内容。")
+        return data.requestId, data.snapshot, data.text, data.referenceAt, []
+    if path.endswith("/text"):
+        raise Failure(400, "TEXT_REQUIRED", "本接口只接受文字。")
+    images = []
+    async with request.form(max_files=MAX_IMAGES + 1, max_fields=5, max_part_size=MAX_JSON) as form:
+        check(
+            not set(form.keys()) - {"requestId", "text", "referenceAt", "images", "snapshot"},
+            "请求包含未知字段。",
+        )
+        files = form.getlist("images")
+        if len(files) > MAX_IMAGES:
+            raise Failure(413, "TOO_MANY_IMAGES", "一次最多选择五张图片。")
+        check(files and all(isinstance(f, UploadFile) for f in files), "请上传有效图片。")
+        rid = form.get("requestId")
+        check(isinstance(rid, str) and 1 <= len(rid) <= 128, "请提供请求标识。")
+        if re.fullmatch(r"[a-zA-Z0-9:_-]{1,128}", rid):
+            request.state.request_id = rid
+        raw = form.get("snapshot")
+        text = form.get("text", "")
+        check(isinstance(raw, str) and isinstance(text, str), "缺少本机日程快照。")
+        snapshot = decode(Snapshot, raw)
+        try:
+            reference = (
+                TypeAdapter(AwareDatetime).validate_python(form["referenceAt"])
+                if form.get("referenceAt")
+                else None
+            )
+        except ValidationError as exc:
+            raise Failure(422, "REFERENCE_DATE", "请提供带时区的通知时间。") from exc
+        for f in files:
+            images.append(
+                await run_in_threadpool(prepare_image, await f.read(MAX_IMAGE + 1), f.content_type or "")
+            )
+    return rid, snapshot, text, reference, images
+
+
+def context(s: Snapshot, reference: datetime | None, images: bool) -> dict:
+    tz = zone(s.preferences.timezone)
+    base = reference or (None if images else s.now)
+    return {
+        "timezone": s.preferences.timezone,
+        "referenceAt": base.astimezone(tz).isoformat() if base else None,
+        "semesters": [t.model_dump(mode="json", exclude={"id", "name"}) for t in s.semesters[:4]],
+    }
+
+
+async def propose(request: Request, s: Snapshot, d: Draft, rid: str):
+    payload = initial_request(s, d, rid)
+    if payload:
+        d.plan = await compute(request, payload)
+    return result(d)
+
+
+@router.post("/import/analyze")
+@router.post("/recognize/text")
+@router.post("/recognize/image")
+@router.post("/recognize/mixed")
+async def analyze(request: Request):
+    rid, s, text, ref, images = await inputs(request)
+    if len(text) > 18000:
+        raise Failure(413, "TOO_LONG", "文字内容过长，请分批导入。")
+    provider: Provider = request.app.state.model
+    found = await provider.ask(
+        Findings, prompts.RECOGNIZE, {**context(s, ref, bool(images)), "text": text}, images
+    )
+    for f in found.items:
+        if f.intent != "NEW" or f.kind not in ("PROJECT", "FLEXIBLE"):
+            continue
+        if not f.steps and (
+            f.kind == "PROJECT" or re.search("实验报告|课程设计|毕业论文|项目开发", f.title)
+        ):
+            extra = await provider.ask(
+                Parts,
+                prompts.BREAKDOWN,
+                {"title": f.title, "description": f.description, "minutes": f.minutes},
+            )
+            f.steps = extra.steps
+        if not f.steps and not f.estimate and not f.minutes:
+            f.estimate = await provider.ask(
+                Three, prompts.ESTIMATE, {"title": f.title, "description": f.description}
+            )
+    d = create_draft(found, s, ref, bool(images))
+    if request.url.path.endswith("/analyze"):
+        return await propose(request, s, d, rid)
+    return result(d)
+
+
+@router.post("/task/breakdown")
+async def split_task(request: Request):
+    data = await read_json(request, BreakdownRequest)
+    item = data.item
+    check(item.kind in ("FLEXIBLE", "PROJECT"), "仅可拆解需要执行的任务。")
+    payload = item.model_dump(
+        mode="json", include={"title", "description", "deadlineAt", "estimatedMinutes"}
+    )
+    parts = await request.app.state.model.ask(Parts, prompts.BREAKDOWN, payload)
+    steps, edges = breakdown(item, parts.steps, data.preferences)
+    return result(BreakdownResult(steps=steps, dependencies=edges, warnings=[]))
+
+
+@router.post("/task/estimate")
+async def estimate_task(request: Request):
+    data = await read_json(request, EstimateRequest)
+    check(len(data.historicalRatios) <= 500, "历史记录数量过多。")
+    if data.userEstimateMinutes:
+        v = data.userEstimateMinutes
+        points = Three(o=v, m=v, p=v)
+    else:
+        points = await request.app.state.model.ask(
+            Three, prompts.ESTIMATE, {"title": data.title, "description": data.description}
+        )
+    value, method = estimate(
+        points.o, points.m, points.p, data.userEstimateMinutes, data.historicalRatios
+    )
+    return result(
+        EstimateResult(
+            optimisticMinutes=points.o,
+            likelyMinutes=points.m,
+            pessimisticMinutes=points.p,
+            estimatedMinutes=value,
+            method=method,
+            warnings=[],
+        )
+    )
+
+
+@router.post("/draft/refine")
+async def refine_draft(request: Request):
+    data = await read_json(request, RefineRequest)
+    if data.draft.baseRevision != data.snapshot.revision:
+        raise stale()
+    payload = {
+        "instruction": data.instruction,
+        "items": refine_context(data.draft),
+        **context(data.snapshot, None, False),
+    }
+    patch = await request.app.state.model.ask(Refinement, prompts.REFINE, payload)
+    d = refine(data.draft, data.snapshot, patch, data.instruction)
+    return await propose(request, data.snapshot, d, data.requestId)
+
+
+@router.post("/preferences/parse")
+async def parse_preferences(request: Request):
+    data = await read_json(request, PreferenceRequest)
+    patch = await request.app.state.model.ask(
+        PreferencePatch, prompts.PREFERENCE, {"instruction": data.text, "timezone": data.current.timezone}
+    )
+    proposed, questions = preferences(data.current, patch)
+    return result(PreferenceResult(proposed=proposed, ambiguities=questions))

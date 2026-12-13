@@ -1,0 +1,176 @@
+{
+  "requestId": "r1",
+  "baseRevision": 7,
+  "reason": "FIXED_CHANGED",
+  "snapshot": {
+    "revision": 7,
+    "now": "2026-11-30T09:00:00+08:00",
+    "horizonEnd": "2026-11-30T21:00:00+08:00",
+    "preferences": {
+      "timezone": "Asia/Shanghai",
+      "rules": [
+        {
+          "weekday": 1,
+          "localDate": null,
+          "startMinute": 540,
+          "endMinute": 1260,
+          "kind": "AVAILABLE",
+          "weight": 100,
+          "reason": ""
+        },
+        {
+          "weekday": 1,
+          "localDate": null,
+          "startMinute": 720,
+          "endMinute": 780,
+          "kind": "PROTECTED",
+          "weight": 100,
+          "reason": "午餐"
+        }
+      ],
+      "maxDailyTaskMinutes": 360,
+      "breakMinutes": 0,
+      "minSessionMinutes": 25,
+      "preferredSessionMinutes": 60,
+      "preserveExistingPlans": true
+    },
+    "items": [
+      {
+        "id": "class",
+        "kind": "COURSE",
+        "title": "高数",
+        "description": "",
+        "location": null,
+        "relatedCourseId": null,
+        "status": "PENDING",
+        "deadlineAt": null,
+        "estimatedMinutes": null,
+        "remainingMinutes": null,
+        "priority": 70,
+        "prioritySource": "AUTO",
+        "sessionPolicy": {
+          "splittable": false,
+          "minMinutes": 25,
+          "preferredMinutes": 60,
+          "maxMinutes": 120
+        },
+        "revision": 1
+      },
+      {
+        "id": "meeting",
+        "kind": "FIXED",
+        "title": "班会",
+        "description": "",
+        "location": null,
+        "relatedCourseId": null,
+        "status": "PENDING",
+        "deadlineAt": null,
+        "estimatedMinutes": null,
+        "remainingMinutes": null,
+        "priority": 70,
+        "prioritySource": "AUTO",
+        "sessionPolicy": {
+          "splittable": false,
+          "minMinutes": 25,
+          "preferredMinutes": 60,
+          "maxMinutes": 120
+        },
+        "revision": 1
+      },
+      {
+        "id": "report",
+        "kind": "FLEXIBLE",
+        "title": "实验报告",
+        "description": "",
+        "location": null,
+        "relatedCourseId": null,
+        "status": "PENDING",
+        "deadlineAt": "2026-11-30T17:00:00+08:00",
+        "estimatedMinutes": 60,
+        "remainingMinutes": 60,
+        "priority": 70,
+        "prioritySource": "AUTO",
+        "sessionPolicy": {
+          "splittable": false,
+          "minMinutes": 25,
+          "preferredMinutes": 60,
+          "maxMinutes": 120
+        },
+        "revision": 1
+      }
+    ],
+    "steps": [],
+    "dependencies": [],
+    "blocks": [
+      {
+        "id": "meeting-b",
+        "itemId": "meeting",
+        "stepId": null,
+        "startAt": "2026-11-30T10:30:00+08:00",
+        "endAt": "2026-11-30T11:30:00+08:00",
+        "mobility": "IMMUTABLE",
+        "source": "USER",
+        "status": "ACTIVE",
+        "revision": 1
+      },
+      {
+        "id": "report-b",
+        "itemId": "report",
+        "stepId": null,
+        "startAt": "2026-11-30T10:30:00+08:00",
+        "endAt": "2026-11-30T11:30:00+08:00",
+        "mobility": "MOVABLE",
+        "source": "AI",
+        "status": "ACTIVE",
+        "revision": 1
+      },
+      {
+        "id": "cr1:2026-11-30",
+        "itemId": "class",
+        "stepId": null,
+        "startAt": "2026-11-30T10:00:00+08:00",
+        "endAt": "2026-11-30T11:00:00+08:00",
+        "mobility": "IMMUTABLE",
+        "source": "COURSE",
+        "status": "ACTIVE",
+        "revision": 1
+      }
+    ],
+    "semesters": [
+      {
+        "id": "s1",
+        "name": "秋季",
+        "week1Monday": "2026-09-07",
+        "timezone": "Asia/Shanghai",
+        "weekCount": 16,
+        "periods": [
+          {
+            "periodNo": 1,
+            "startMinute": 600,
+            "endMinute": 660
+          }
+        ]
+      }
+    ],
+    "courseRules": [
+      {
+        "id": "cr1",
+        "itemId": "class",
+        "semesterId": "s1",
+        "weekday": 1,
+        "startPeriod": 1,
+        "endPeriod": 1,
+        "weeks": [
+          13
+        ],
+        "teacher": null,
+        "location": null,
+        "revision": 1
+      }
+    ],
+    "courseExceptions": []
+  },
+  "affectedItemIds": [
+    "report"
+  ]
+}

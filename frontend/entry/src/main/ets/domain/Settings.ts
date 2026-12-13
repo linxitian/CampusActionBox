@@ -1,0 +1,135 @@
+import type { AvailabilityRule, Semester, Period, Preferences } from './Contracts'
+import type { Options, State } from './State'
+import { copy } from './State'
+import { at,hm,weekday,live } from './Time'
+import { numberField } from './Editor'
+import { assertPreferences, requireRule } from './Rules'
+import { parseHM, DAYS } from './Views'
+
+export interface RuleGroup {
+  rule: AvailabilityRule
+  days: number[]
+  positions:number[]
+  label:string
+  summary:string
+}
+
+export function optionNumber(options:Options,field:string,raw:string):Options {
+  const value=numberField(raw,-1,43200,'提醒时间')
+  return {...options,[field]:value}
+}
+
+export function periodText(term:Semester|undefined):string {
+  return term?.periods.map(v=>hm(v.startMinute)+'-'+hm(v.endMinute)).join('\n') ?? ''
+}
+
+export function semester(id:string,name:string,monday:string,count:string,periods:string,tz:string):Semester {
+  const start=monday.trim()
+  at(start,0,tz)
+  requireRule(weekday(start)===1,'第一教学周必须从周一开始')
+  requireRule(name.trim(),'请输入学期名称')
+  const times:Period[]=[]
+  for (const entry of periods.trim().split(/[\n,，;；]+/).filter(r=>!!r.trim())) {
+    const pair=entry.trim().split(/\s*[-–~～至]\s*/)
+    requireRule(pair.length===2,'请按每行 08:00-08:45 填写实际节次')
+    const a=parseHM(pair[0]),b=pair[1]==='24:00'?1440:parseHM(pair[1])
+    requireRule(a<b && (!times.length || times[times.length-1].endMinute<=a),'请按时间顺序填写，节次不能交叉')
+    times.push({periodNo:times.length+1,startMinute:a,endMinute:b})
+  }
+  requireRule(times.length && times.length<=99,'请填写本学期实际节次')
+  return {id,name:name.trim(),week1Monday:start,weekCount:numberField(count,1,53,'学期周数'),timezone:tz,periods:times}
+}
+
+export function saveTerm(state:State,t:Semester):void {
+  const s=state.schedule
+  const index=s.semesters.findIndex(v=>v.id===t.id)
+  if(index>=0) s.semesters[index]=copy(t)
+  else s.semesters.push(copy(t))
+  state.options.termId=t.id
+}
+
+export function compactRules(rules:AvailabilityRule[]):RuleGroup[] {
+  const groups=new Map<string,RuleGroup>()
+  rules.forEach((r,pos)=>{
+    const key=JSON.stringify([r.localDate,r.startMinute,r.endMinute,r.kind,r.weight,r.reason])
+    const group=groups.get(key) ?? {rule:r,positions:[],days:[],summary:'',label:''} as RuleGroup
+    group.positions.push(pos)
+    if(r.weekday)group.days.push(r.weekday)
+    groups.set(key,group)
+  })
+  return Array.from(groups.values()).map(g=>{
+    const r=g.rule
+    const index=g.days.slice().sort().join('')
+    const days=r.localDate ?? (index==='1234567'?'每天':index==='12345'?'工作日':index==='67'?'周末':
+      '周'+g.days.map(d=>DAYS[d-1]).join('、'))
+    const kind=r.kind==='AVAILABLE'?'可安排':r.kind==='PROTECTED'?'不安排':'优先安排'
+    g.label=(r.reason?r.reason+' · ':'')+kind
+    g.summary=days+'  '+hm(r.startMinute)+' – '+hm(r.endMinute)
+    return g
+  })
+}
+
+export interface WindowFields {
+  from:string
+  to:string
+  days:number[]
+  date:string
+  kind:string
+  label:string
+  positions:number[]
+}
+
+export function ruleFields(group?:RuleGroup):WindowFields {
+  const v=group?.rule
+  return {from:v?hm(v.startMinute):'',to:v?hm(v.endMinute):'',days:group?.days ?? [1,2,3,4,5],
+    date:v?.localDate ?? '',kind:v?.kind ?? 'PROTECTED',label:v?.reason ?? '',positions:group?.positions ?? []}
+}
+
+export function applyWindow(p:Preferences,f:WindowFields):Preferences {
+  const a=parseHM(f.from)
+  const z=f.to.trim()==='24:00'?1440:parseHM(f.to)
+  const day=f.date.trim()
+  if(day)at(day,0,p.timezone)
+  requireRule((day || f.days.length) && a!==z, '请选择日期和有效的开始、结束时间')
+  const next=copy(p)
+  next.rules=next.rules.filter((_,i)=>!f.positions.includes(i))
+  const days=day?[0]:f.days
+  function put(weekday:number,left:number,right:number,following:boolean):void {
+    if (left>=right)return
+    const localDate=day?(following?new Date(Date.parse(day+'T00:00:00Z')+86400000).toISOString().slice(0,10):day):null
+    const wd=day?null:following?weekday%7+1:weekday
+    const r:AvailabilityRule={weekday:wd,localDate,startMinute:left,endMinute:right,kind:f.kind,
+      reason:f.label.trim(),weight:f.kind==='PREFERRED'?80:100}
+    if (!next.rules.some(v=>v.weekday===wd && v.localDate===localDate && v.startMinute===left &&
+      v.endMinute===right && v.kind===r.kind)) next.rules.push(r)
+  }
+  for (const d of days) {
+    put(d,a,z>a?z:1440,false)
+    if(z<a)put(d,0,z,true)
+  }
+  assertPreferences(next)
+  return next
+}
+
+export function applyPrefs(state:State,p:Preferences):void {
+  assertPreferences(p)
+  const s=state.schedule
+  const old=s.preferences
+  for(const unit of [...s.items,...s.steps]) {
+    if(!live(unit.status))continue
+    if('kind' in unit && !['PROJECT','FLEXIBLE'].includes(unit.kind))continue
+    const session=unit.sessionPolicy
+    if(session.minMinutes===old.minSessionMinutes && session.preferredMinutes===old.preferredSessionMinutes &&
+      session.maxMinutes===(old.maxSessionMinutes ?? 120)){
+      session.minMinutes=p.minSessionMinutes
+      session.preferredMinutes=p.preferredSessionMinutes
+      session.maxMinutes=p.maxSessionMinutes ?? 120
+    }
+  }
+  s.preferences=copy(p)
+}
+
+export function descriptionOf(p:Preferences):string {
+  return '每天最多 '+p.maxDailyTaskMinutes+' 分钟，单次 '+p.minSessionMinutes+'–'+(p.maxSessionMinutes ?? 120)+
+    ' 分钟，休息 '+p.breakMinutes+' 分钟，移动 '+(p.bufferMinutes ?? 0)+' 分钟'
+}

@@ -1,0 +1,60 @@
+{
+  "BackupV1": {
+    "type": "object",
+    "properties": {
+      "format": {"const": "CampusActionBox"},
+      "version": {"const": 1},
+      "exportedAt": {"type": "string", "format": "date-time"},
+      "schedule": {"$ref": "#/components/schemas/Snapshot"},
+      "settings": {"$ref": "#/components/schemas/PortableSettings"},
+      "deleted": {"type": "array", "items": {"$ref": "#/components/schemas/Tombstone"}},
+      "completions": {"type": "array", "items": {"$ref": "#/components/schemas/PortableCompletion"}}
+    },
+    "required": ["format","version","exportedAt","schedule","settings","deleted","completions"],
+    "additionalProperties": false
+  },
+  "PortableSettings": {
+    "type": "object",
+    "properties": {
+      "nickname": {"type": "string", "maxLength": 60},
+      "termId": {"type": "string", "maxLength": 128},
+      "theme": {"enum": ["system","light","dark"]},
+      "view": {"enum": ["day","week"]},
+      "weekStart": {"enum": [1,7]},
+      "reducedMotion": {"type": "boolean"},
+      "overdue": {"type": "boolean"},
+      "notifyChanges": {"type": "boolean"},
+      "fixedLead": {"type": "integer", "minimum": -1, "maximum": 43200},
+      "courseLead": {"type": "integer", "minimum": -1, "maximum": 43200},
+      "taskLead": {"type": "integer", "minimum": -1, "maximum": 43200},
+      "dueLead": {"type": "integer", "minimum": -1, "maximum": 43200},
+      "disabledRules": {"type": "array", "items": {"$ref": "#/components/schemas/AvailabilityRule"}}
+    },
+    "required": ["nickname","termId","theme","view","weekStart","reducedMotion","overdue","notifyChanges","fixedLead","taskLead","courseLead","dueLead","disabledRules"],
+    "additionalProperties": false
+  },
+  "Tombstone": {
+    "type": "object",
+    "properties": {
+      "id": {"type": "string", "minLength": 1, "maxLength": 128},
+      "deletedAt": {"type": "integer", "minimum": 1}
+    },
+    "required": ["id","deletedAt"],
+    "additionalProperties": false
+  },
+  "PortableCompletion": {
+    "type": "object",
+    "properties": {
+      "id": {"type": "string", "minLength": 1, "maxLength": 180},
+      "operationId": {"type": "string", "minLength": 1, "maxLength": 180},
+      "itemId": {"type": "string", "minLength": 1, "maxLength": 128},
+      "stepId": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 128},{"type": "null"}]},
+      "completedAt": {"type": "integer", "minimum": 1},
+      "revokedAt": {"type": "null"},
+      "originalEndAt": {"anyOf": [{"type": "integer", "minimum": 1},{"type": "null"}]},
+      "actualMinutes": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 525600},{"type": "null"}]}
+    },
+    "required": ["id","operationId","itemId","stepId","completedAt","revokedAt","actualMinutes"],
+    "additionalProperties": false
+  }
+}

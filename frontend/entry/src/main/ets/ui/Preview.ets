@@ -1,0 +1,270 @@
+import { Model } from '../app/Model'
+import { ImportFlow } from '../app/ImportFlow'
+import {
+  Item, Step, Draft, DraftOperation, CourseRule, Ambiguity, Unscheduled, DeleteDraftObject,
+  UpsertCourseException
+} from '../domain/Contracts'
+import { changeSlot, draftSteps, draftRules, draftBlocks, drop, targetId, DiffRow } from '../domain/Draft'
+import { ms, hm, periodLabel, teachingWeeks } from '../domain/Time'
+import { dateTime, timeLabel, localInput, parseTime, duration, DAYS, reasonText } from '../domain/Views'
+import {
+  BG, CARD, TEXT, SUB, INK, TINT, DANGER, Glyph, IconButton, PageBar, MainButton, SectionTitle,
+  MenuLine, Empty, EntryField
+} from './Kit'
+
+@ComponentV2
+export struct Preview {
+  @Require @Param vm:Model
+  @Require @Param flow:ImportFlow
+  @Local allSlots:boolean=false
+  @Local selected:string=''
+  @Local from:string=''
+  @Local to:string=''
+  @Local expanded:string=''
+
+  // Navigation may render one more frame after the saved draft has been cleared.
+  @Computed
+  get viewDraft():Draft {
+    if (this.flow.draft) return this.flow.draft
+    return {id:'',baseRevision:0,draftRevision:1,operations:[],dependencies:[],dependencyReplaceItemIds:[],
+      ambiguities:[],plan:null,summary:''}
+  }
+
+  label(i:Item):string {
+    const d=this.viewDraft
+    const b=draftBlocks(d,i.id)[0]
+    const values:string[]=[]
+    if (b)values.push(dateTime(ms(b.startAt),this.vm.zone)+' – '+timeLabel(b,this.vm.zone).slice(-5))
+    if (i.deadlineAt)values.push(dateTime(ms(i.deadlineAt),this.vm.zone)+' 截止')
+    if (i.estimatedMinutes)values.push('预计 '+duration(i.estimatedMinutes))
+    if (i.location && i.kind!=='COURSE')values.push(i.location)
+    return values.join('  ·  ')
+  }
+  courseLabel(r:CourseRule):string {
+    const term=this.vm.schedule.semesters.find(t=>t.id===r.semesterId)
+    const a=term?.periods.find(p=>p.periodNo===r.startPeriod)
+    const b=term?.periods.find(p=>p.periodNo===r.endPeriod)
+    return '星期'+DAYS[r.weekday-1]+' · 第 '+periodLabel(r.startPeriod,r.endPeriod)+' 节'+
+      (a && b?'  '+hm(a.startMinute)+'–'+hm(b.endMinute):'')
+  }
+  summary():string {
+    const n=this.flow.items.length,slots=this.flow.rows.length
+    if (this.flow.changed) return '日程已变化，请重新核对最新时段'
+    if(this.flow.blocked)return '还有待核对的信息'
+    if (!this.viewDraft.operations.length) return this.viewDraft.plan?'整体规划预览':'未发现可导入的事项'
+    return (n?'识别到 '+n+' 项':'请核对日程变更')+(slots?'，建议 '+slots+' 个时段':'')
+  }
+  edited(id:string):boolean {return this.flow.highlights.some(s=>s.includes(id))}
+  editor(i:Item,child:string=''):void {this.vm.go('editDraft',i.id,child)}
+  editTime(r:DiffRow):void {
+    this.selected=r.id
+    this.from=localInput(ms(r.startAt),this.vm.zone)
+    this.to=localInput(ms(r.endAt),this.vm.zone)
+  }
+  async saveTime():Promise<void> {
+    if (await this.flow.modify((d:Draft)=>changeSlot(this.vm.data,d,this.selected,
+      parseTime(this.from,this.vm.zone),parseTime(this.to,this.vm.zone),Date.now()),false)) this.selected=''
+  }
+
+  @Builder
+  issue(q:Ambiguity) {
+    Column({space:5}) {
+      Text(q.message).fontSize(14).fontColor(q.blocking?DANGER:SUB).width('100%')
+      if (q.courseChange) {
+        Row({space:10}) {
+          Button('核对课次').height(46).fontColor(INK).backgroundColor(TINT).onClick(()=>{
+            const index=this.viewDraft.ambiguities.findIndex(a=>JSON.stringify(a)===JSON.stringify(q))
+            if (index>=0)this.vm.go('courseChange','',String(index))
+          })
+          Button('跳过这项').height(46).fontColor(SUB).backgroundColor(CARD).onClick(()=>this.flow.modify((d:Draft)=>{
+            const index=d.ambiguities.findIndex(a=>JSON.stringify(a)===JSON.stringify(q))
+            if(index>=0)d.ambiguities.splice(index,1)
+          }))
+        }
+      } else if (q.field==='duplicate' || q.field==='review') {
+        Button(q.field==='duplicate'?'仍要单独添加':'已核对').fontColor(INK).backgroundColor(TINT).height(42)
+          .onClick(()=>this.flow.modify((d:Draft)=>{
+            d.ambiguities=d.ambiguities.filter(a=>a.targetId!==q.targetId || a.field!==q.field || a.message!==q.message)
+          }))
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  card(i:Item,index:number,d:Draft) {
+    Column({space:8}) {
+      Row({space:6}) {
+        Glyph({icon:i.kind==='COURSE'?$r('app.media.ic_cap'):i.kind==='FIXED'?$r('app.media.ic_calendar'):$r('app.media.ic_note'),
+          tint:INK,px:21})
+        Text(i.title).fontSize(17).minFontSize(15).maxFontSize(17).maxLines(2).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1).onClick(()=>this.editor(i))
+        if (this.vm.item(i.id)) {Text('更新').fontSize(12).fontColor(INK)}
+        IconButton({icon:$r('app.media.ic_edit'),tint:INK,label:'编辑第'+(index+1)+'项',px:18,press:()=>this.editor(i)})
+        IconButton({icon:$r('app.media.ic_close'),label:'移除第'+(index+1)+'项',tint:SUB,px:19,
+          press:()=>this.flow.modify((draft:Draft)=>drop(draft,i.id))})
+      }.width('100%')
+      if (this.label(i)) {
+        Text(this.label(i)).fontSize(14).fontColor(SUB).lineHeight(22).width('100%').onClick(()=>this.editor(i))
+      }
+      if (i.description) {Text(i.description).fontSize(14).fontColor(SUB).width('100%').maxLines(3).textOverflow({overflow:TextOverflow.Ellipsis})}
+      ForEach(draftRules(d,i.id),(r:CourseRule)=>{
+        Column({space:6}) {
+          Text(this.courseLabel(r)).fontSize(14).fontColor(TEXT).width('100%')
+          Text(teachingWeeks(r.weeks)).fontSize(14).fontColor(INK).width('100%')
+          if (r.teacher || r.location) {
+            Text([r.teacher,r.location].filter(v=>!!v).join(' · ')).fontSize(14).fontColor(SUB).width('100%')
+          }
+        }.width('100%').onClick(()=>this.editor(i,r.id))
+      })
+      if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') {
+        Row() {
+          Text('步骤 '+draftSteps(d,i.id).length).fontColor(INK).fontSize(14).layoutWeight(1)
+            .onClick(()=>{this.expanded=this.expanded===i.id?'':i.id})
+          Button('添加步骤').fontSize(13).fontColor(INK).backgroundColor(TINT).height(38)
+            .onClick(()=>this.editor(i,'addStep'))
+        }.width('100%')
+        if (draftSteps(d,i.id).length) {
+          ForEach(draftSteps(d,i.id).slice(0,this.expanded===i.id?100:3),(x:Step,j:number)=>{
+            Row({space:9}) {
+              Text(String(j+1)).fontSize(13).fontColor(INK)
+              Text(x.title).fontSize(14).fontColor(TEXT).layoutWeight(1)
+              Text(duration(x.estimatedMinutes)).fontSize(13).fontColor(SUB)
+              Glyph({icon:$r('app.media.ic_next'),px:14,tint:SUB})
+            }.width('100%').constraintSize({minHeight:38}).onClick(()=>this.editor(i,x.id))
+          },(x:Step)=>x.id+'-'+x.estimatedMinutes+'-'+x.title)
+          if (draftSteps(d,i.id).length>3) {
+            Text(this.expanded===i.id?'收起':'展开全部步骤').fontColor(INK).fontSize(14).height(38)
+              .onClick(()=>{this.expanded=this.expanded===i.id?'':i.id})
+          }
+        }
+      }
+      ForEach(d.ambiguities.filter(a=>a.targetId===i.id),(q:Ambiguity)=>{this.issue(q)})
+    }.padding({left:16,right:12,top:8,bottom:15}).width('100%').borderRadius(18)
+    .backgroundColor(this.edited(i.id)?$r('app.color.ice'):CARD).animation({duration:this.vm.motion(240)})
+  }
+
+  exceptional(o:DraftOperation):string {
+    if (o.op==='DELETE_OBJECT') return '取消「'+(this.vm.item((o as DeleteDraftObject).targetId)?.title || '原安排')+'」'
+    const e=(o as UpsertCourseException).value
+    const rule=this.vm.schedule.courseRules.find(r=>r.id===e.ruleId)
+    return (this.vm.item(rule?.itemId||'')?.title ?? '')+'  '+e.originalLocalDate+
+      (e.action==='CANCEL'?' 停课':' 调至 '+dateTime(ms(e.startAt!),this.vm.zone)+' – '+
+        localInput(ms(e.endAt!),this.vm.zone).slice(-5)+(e.location?' · '+e.location:''))
+  }
+
+  rowKey(i:Item):string {
+    const draft=this.viewDraft
+    return i.id+JSON.stringify(i)+JSON.stringify(draftSteps(draft,i.id))+JSON.stringify(draftRules(draft,i.id))+
+      JSON.stringify(draftBlocks(draft,i.id))+JSON.stringify(draft.ambiguities.filter(q=>q.targetId===i.id))
+  }
+
+  @Builder
+  contents() {
+    Column({space:14}) {
+      Row({space:12}) {
+        Image($r('app.media.spark')).width(32).height(32)
+        Text(this.summary())
+          .fontSize(16).fontWeight(FontWeight.Medium).fontColor(TEXT).layoutWeight(1)
+      }.width('100%').padding(15).backgroundColor(TINT).borderRadius(18)
+      if ((this.viewDraft.plan?.horizonDays ?? 7)>7) {
+        Text('七天内空档不足，已将本次规划扩展至未来 30 天。').fontSize(14).fontColor(INK).width('100%')
+      }
+      if (this.viewDraft.temporaryPreferences) {
+        Text('仅用于本次规划，长期偏好保持不变。').fontSize(14).fontColor(INK).width('100%')
+      }
+      ForEach(this.viewDraft.notices ?? [],(v:string)=>{Text(v).fontSize(13).fontColor(SUB).width('100%')})
+      ForEach(this.viewDraft.ambiguities.filter(q=>!this.flow.items.some(i=>i.id===q.targetId)),(q:Ambiguity)=>{this.issue(q)})
+      ForEach(this.flow.items,(i:Item,j:number)=>{this.card(i,j,this.viewDraft)},(i:Item)=>this.rowKey(i))
+      ForEach(this.viewDraft.operations.filter(o=>o.op==='DELETE_OBJECT'||o.op==='UPSERT_COURSE_EXCEPTION'),(o:DraftOperation)=>{
+        Row() {
+          MenuLine({title:this.exceptional(o),icon:$r('app.media.ic_refresh'),
+            detail:o.op==='DELETE_OBJECT'?'确认后取消此项':'仅限这一次，点此核对课次',
+            showArrow:o.op!=='DELETE_OBJECT',press:()=>{
+              if(o.op==='UPSERT_COURSE_EXCEPTION')this.vm.go('courseChange',targetId(o))
+            }}).layoutWeight(1)
+          IconButton({icon:$r('app.media.ic_close'),label:'忽略本次变更',tint:SUB,px:18,
+            press:()=>this.flow.modify((draft:Draft)=>drop(draft,targetId(o)))})
+        }.width('100%').backgroundColor(CARD).borderRadius(16)
+      })
+      if (this.flow.rows.length) {
+        SectionTitle({title:'时间安排',small:true})
+        Column({space:4}) {
+          ForEach(this.flow.rows.slice(0,this.allSlots?this.flow.rows.length:4),(r:DiffRow)=>{
+            Column({space:4}) {
+              Row({space:10}) {
+                Column({space:4}) {
+                  Text(r.label).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Medium)
+                  if (r.prior) {Text('原定 '+dateTime(ms(r.prior),this.vm.zone)).fontSize(13).fontColor(SUB)}
+                  Text(r.startAt?dateTime(ms(r.startAt),this.vm.zone)+' – '+localInput(ms(r.endAt),this.vm.zone).slice(-5):'移除此时段')
+                  .fontSize(14).fontColor(INK)
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                if (r.mutable) {
+                  IconButton({icon:$r('app.media.ic_edit'),label:'调整建议时段',tint:INK,px:17,press:()=>this.editTime(r)})
+                }
+              }.width('100%')
+              if (this.selected===r.id) {
+                EntryField({label:'开始',value:this.from,change:(v:string)=>{this.from=v}})
+                EntryField({label:'结束',value:this.to,change:(v:string)=>{this.to=v}})
+                MainButton({label:'保存时间',secondary:true,press:()=>this.saveTime()})
+              }
+            }.padding({top:10,bottom:10}).width('100%')
+          },(r:DiffRow)=>r.id+'-'+r.startAt+'-'+r.endAt+'-'+r.label)
+          if (this.flow.rows.length>4) {
+            Button(this.allSlots?'收起时段':'查看全部 '+this.flow.rows.length+' 个时段')
+              .height(46).fontSize(15).fontColor(INK).backgroundColor(Color.Transparent)
+              .onClick(()=>{this.allSlots=!this.allSlots})
+          }
+        }.padding({left:16,right:10,top:6,bottom:6}).width('100%').backgroundColor(CARD).borderRadius(18)
+      }
+      if (this.viewDraft.plan) {
+        ForEach(this.viewDraft.plan?.unscheduled ?? [],(v:Unscheduled)=>{
+          Text((this.flow.items.find(i=>i.id===v.itemId)?.title ?? this.vm.item(v.itemId)?.title ?? '')+'  ·  '+
+            duration(v.remainingMinutes)+' 待排，'+reasonText(v.reason)).fontSize(14).fontColor(SUB).width('100%')
+        })
+        if (!this.viewDraft.operations.length && !this.viewDraft.plan?.operations.length) {
+          Text('目前的安排已符合约束，无需调整。').fontColor(SUB).fontSize(15)
+        }
+      }
+    }.padding({left:20,right:20,bottom:20}).width('100%')
+  }
+
+  build() {
+    Column() {
+      PageBar({vm:this.vm,title:'导入预览',actionText:'暂存',enabledAction:!this.flow.busy,action:()=>{
+        this.flow.save().then(()=>{this.vm.path.clear();this.flow.load();this.vm.notify('草稿已保存')})
+          .catch((e:Error)=>this.vm.failure(e))
+      }})
+      Scroll() {
+        if (this.flow.draft) {this.contents()}
+        else {Empty({title:'暂未生成预览'})}
+      }.layoutWeight(1).width('100%').align(Alignment.Top).enabled(!this.flow.busy).scrollBar(BarState.Off)
+      Column({space:8}) {
+        if (this.flow.draft?.operations.length || this.flow.draft?.plan) {
+          Row({space:4}) {
+            if (this.flow.record.previous) {
+              IconButton({icon:$r('app.media.ic_undo'),label:'撤销上次修改',tint:INK,px:20,
+                press:()=>this.flow.previous()})
+            }
+            TextInput({text:this.flow.instruction,placeholder:'告诉 AI 如何调整…'})
+              .fontSize(15).backgroundColor(CARD).height(48).borderRadius(16).layoutWeight(1).fontColor(TEXT)
+              .onChange((v:string)=>{this.flow.instruction=v}).onSubmit(()=>this.flow.adjust())
+              .enterKeyType(EnterKeyType.Send).accessibilityText('告诉 AI 如何调整')
+            IconButton({icon:$r('app.media.ic_send'),label:'调整预览',px:20,
+              tint:this.flow.instruction.trim()?INK:SUB,base:TINT,press:()=>this.flow.adjust()})
+              .enabled(!!this.flow.instruction.trim())
+          }.width('100%').enabled(!this.flow.busy)
+        }
+        if (this.flow.error || this.flow.blocked) {
+          Text(this.flow.error || '请核对标记字段，或移除该项后确认其余内容。').fontSize(14).fontColor(DANGER).width('100%')
+        }
+        Row({space:8}) {
+          Button('取消').width(80).height(50).borderRadius(16).fontColor(INK).backgroundColor(TINT)
+            .enabled(!this.flow.busy).onClick(()=>this.flow.discard())
+          MainButton({label:this.flow.busy || (this.flow.record.manualPlan?'应用规划':'确认导入'),
+            loading:!!this.flow.busy,active:!this.flow.blocked && !!this.flow.draft?.plan &&
+              (!!this.flow.draft?.operations.length || !!this.flow.draft?.plan?.operations.length),
+            press:()=>this.flow.confirm()}).layoutWeight(1)
+        }.width('100%')
+      }.width('100%').padding({left:20,right:20,top:8,bottom:12})
+    }.height('100%').width('100%').backgroundColor(BG)
+  }
+}
