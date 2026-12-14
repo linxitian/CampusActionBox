@@ -51,7 +51,7 @@ function problem(request:PlanRequest):Problem {
   const accepted=(id:string):boolean=>!ids.size || ids.has(id)
   const active=new Map(s.items.filter(i=>live(i.status) && !i.pendingTime && ['FLEXIBLE','PROJECT'].includes(i.kind)).map(i=>[i.id,i]))
   const movable=s.blocks.filter(b=>accepted(b.itemId) && active.has(b.itemId) && b.status==='ACTIVE' &&
-    b.mobility==='MOVABLE' && ms(b.startAt)>=ms(s.now) && ms(b.endAt)<=end)
+    b.mobility==='MOVABLE' && ms(b.startAt)>ms(s.now) && ms(b.endAt)<=end)
   const omit=new Set(movable.map(b=>b.id))
   const days=freeDays(s,start,end,omit)
   const units=new Map<string,Unit>()
@@ -80,10 +80,10 @@ function problem(request:PlanRequest):Problem {
     const old:Block[]=[]
     let lockedConflict=false
     for (const b of s.blocks) {
-      if (b.itemId!==i.id || b.stepId!==stepId || !occupied(b) || ms(b.endAt)<=start) continue
+      if (b.itemId!==i.id || b.stepId!==stepId || !occupied(b) || ms(b.endAt)<=ms(s.now)) continue
       if (omit.has(b.id)) old.push(b)
       else if (b.status==='BLOCKED') lockedConflict=true
-      else kept.push({start:Math.max(ms(b.startAt),start),end:ms(b.endAt)})
+      else kept.push(span(b))
     }
     const parents=x ? s.dependencies.filter(e=>e.successorId===x.id && steps.get(e.predecessorId)?.status!=='COMPLETED')
       .map(e=>key(i.id,e.predecessorId)) : []
@@ -140,7 +140,7 @@ function check(p:Problem,slots:Allocation,checkParents=true):void {
   all.sort((a,b)=>a.start-b.start)
   for (let i=1;i<all.length;i++) requireRule(all[i-1].end+p.gap*MINUTE<=all[i].start,'任务重叠或没有留够休息时间')
   if (checkParents) for (const u of p.units.values()) {
-    if (!u.parents.length) continue
+    if (!u.mutable || !u.parents.length) continue
     const after=ready(p,u,slots)
     for (const r of (slots.get(u.key) ?? []).concat(u.kept)) requireRule(r.start>=after,'前置步骤尚未完整安排')
   }
@@ -191,7 +191,20 @@ function diff(p:Problem,data:Allocation):ScheduleOperation[] {
   return operations
 }
 
+function lockLimits(p:Problem):Map<string,number> {
+  const limits=new Map<string,number>()
+  for(const u of Array.from(p.units.values()).reverse()) {
+    if(!u.mutable)continue
+    const before=Math.min((limits.get(u.key) ?? Infinity)-u.need*MINUTE,
+      ...u.kept.map(r=>r.start))
+    if(before!==Infinity) for(const parent of u.parents)
+      limits.set(parent,Math.min(limits.get(parent) ?? Infinity,before))
+  }
+  return limits
+}
+
 function greedy(p:Problem):Allocation {
+  const limits=lockLimits(p)
   const data:Allocation=new Map()
   const budgets=p.days.map(d=>d.budget)
   const busy:Span[]=[]
@@ -203,9 +216,9 @@ function greedy(p:Problem):Allocation {
     busy.push(padded(r,p.gap))
   }
   for (const u of p.units.values()) {
-    if (!u.mutable || !u.old.length) continue
+    if (!p.request.snapshot.preferences.preserveExistingPlans || !u.mutable || !u.old.length) continue
     const prior=u.old.map(span)
-    if (prior.some(r=>r.start<ready(p,u,data))) continue
+    if (prior.some(r=>r.start<ready(p,u,data) || r.end>(limits.get(u.key) ?? Infinity))) continue
     const attempt=new Map(data)
     attempt.set(u.key,prior)
     try {
@@ -218,7 +231,7 @@ function greedy(p:Problem):Allocation {
   const pending=new Set(Array.from(p.units.values()).filter(u=>u.mutable).map(u=>u.key))
   while (pending.size) {
     const candidates=Array.from(pending).map(id=>p.units.get(id)!).filter(u=>u.parents.every(id=>!pending.has(id)))
-    candidates.sort((a,b)=>b.priority-a.priority || a.due-b.due || a.key.localeCompare(b.key))
+    candidates.sort((a,b)=>(limits.get(a.key) ?? Infinity)-(limits.get(b.key) ?? Infinity) || b.priority-a.priority || a.due-b.due || a.key.localeCompare(b.key))
     if (!candidates.length) break
     const u=candidates[0]
     pending.delete(u.key)
@@ -229,22 +242,27 @@ function greedy(p:Problem):Allocation {
     while (need>0) {
       let best:{r:Span;w:Window;score:number} | undefined
       for (const w of u.windows) {
-        if (w.end<=after || !budgets[w.day]) continue
-        const ranges=subtract([{start:Math.max(w.start,after),end:w.end}],busy)
+        const end=Math.min(w.end,limits.get(u.key) ?? Infinity)
+        if (end<=Math.max(w.start,after) || !budgets[w.day]) continue
+        const ranges=subtract([{start:Math.max(w.start,after),end}],busy)
+        const d=p.days[w.day],tz=p.request.snapshot.preferences.timezone
+        const prefs=d.preferred.map(q=>({start:at(d.date,q.startMinute,tz),end:at(d.date,q.endMinute,tz),weight:q.weight}))
         for (const piece of ranges) {
-          const start=Math.ceil(piece.start/MINUTE)*MINUTE
-          const max=Math.min(Math.floor((piece.end-start)/MINUTE),budgets[w.day],pol.maxMinutes,need)
-          if (max<Math.min(pol.minMinutes,need) || !pol.splittable && max<need) continue
-          if (max<pol.minMinutes && (data.get(u.key) ?? []).concat(u.kept).some(v=>v.end>start)) continue
-          const target=need>=2*pol.preferredMinutes ? pol.maxMinutes : pol.preferredMinutes
-          let length=max>=need ? need : Math.min(max,target)
-          if (need>length && need-length<pol.minMinutes && length>=2*pol.minMinutes) length=need-pol.minMinutes
-          const r={start,end:start+length*MINUTE}
-          const d=p.days[w.day],tz=p.request.snapshot.preferences.timezone
-          const preferred=d.preferred.filter(q=>at(d.date,q.startMinute,tz)<=start && at(d.date,q.endMinute,tz)>=r.end)
-            .reduce((n,q)=>Math.max(n,q.weight),0)
-          const score=(start-p.start)/MINUTE-preferred/3+(length<need && need<=pol.maxMinutes ? 720:0)
-          if (!best || score<best.score) best={r,w,score}
+          const first=Math.ceil(piece.start/MINUTE)*MINUTE
+          const starts=new Set([first,...prefs.map(q=>q.start).filter(a=>a>first && a<piece.end)])
+          for (const start of starts) {
+            const max=Math.min(Math.floor((piece.end-start)/MINUTE),budgets[w.day],pol.maxMinutes,need)
+            if (max<Math.min(pol.minMinutes,need) || !pol.splittable && max<need) continue
+            if (max<pol.minMinutes && (data.get(u.key) ?? []).concat(u.kept).some(v=>v.end>start)) continue
+            const target=need>=2*pol.preferredMinutes ? pol.maxMinutes : pol.preferredMinutes
+            let length=max>=need ? need : Math.min(max,target)
+            if (need>length && need-length<pol.minMinutes && length>=2*pol.minMinutes) length=need-pol.minMinutes
+            const r={start,end:start+length*MINUTE}
+            const preferred=prefs.filter(q=>q.start<=start && q.end>=r.end)
+              .reduce((n,q)=>Math.max(n,q.weight),0)
+            const score=(start-p.start)/MINUTE-(limits.has(u.key)?0:15*preferred)+(length<need && need<=pol.maxMinutes ? 3600:0)
+            if (!best || score<best.score || score===best.score && start<best.r.start) best={r,w,score}
+          }
         }
       }
       if (!best) break
@@ -350,7 +368,7 @@ export function checkManualSlot(s:Snapshot,block:Block,now:number):void {
   requireRule(d.budget>=length,'已超过每日任务时长上限')
   const valid=s.blocks.filter(b=>b.itemId===item.id && b.status==='ACTIVE' && ms(b.endAt)>now)
   const siblings=valid.filter(b=>b.stepId===block.stepId)
-  const total=(blocks:Block[]):number=>blocks.reduce((n,b)=>n+Math.ceil((ms(b.endAt)-Math.max(now,ms(b.startAt)))/MINUTE),0)
+  const total=(blocks:Block[]):number=>blocks.reduce((n,b)=>n+Math.ceil((ms(b.endAt)-ms(b.startAt))/MINUTE),0)
   const amount=total(siblings)
   const limit=remaining(step ?? item)
   requireRule(amount<=limit,'安排超过剩余用时')
@@ -370,6 +388,35 @@ export function checkManualSlot(s:Snapshot,block:Block,now:number):void {
         (ms(b.startAt)<end || amount<limit)),'调整会影响已锁定的后续步骤')
     }
   }
+}
+
+// A broken chain must not invalidate every later replan. Probe the remaining
+// gaps before a lock, retaining its time and identity even when it is blocked.
+export function brokenLocks(state:State,now:number):string[] {
+  const s=state.schedule
+  if(!s.dependencies.length)return []
+  const locks=s.blocks.filter(b=>b.stepId && b.status==='ACTIVE' && b.mobility==='LOCKED' &&
+    ms(b.endAt)>now && ms(b.startAt)<=now+30*1440*MINUTE)
+  if(!locks.length)return []
+  const affected=Array.from(new Set(locks.map(b=>b.itemId)))
+  const current=snapshot(state,now,30)
+  const p=problem({snapshot:current,requestId:'lock-check',baseRevision:s.revision,reason:'ITEM_CHANGED',affectedItemIds:affected})
+  const old:Allocation=new Map()
+  for(const u of p.units.values())old.set(u.key,u.old.map(span))
+  function conflicts(data:Allocation):string[] {
+    const invalid=new Set<string>()
+    const ids:string[]=[]
+    for (const u of p.units.values()) {
+      if(!u.mutable || !u.parents.length)continue
+      const after=u.parents.some(id=>invalid.has(id))?Infinity:ready(p,u,data)
+      if (after===Infinity || u.kept.concat(data.get(u.key) ?? []).some(r=>r.start<after)) {
+        invalid.add(u.key)
+        for(const b of locks)if(b.stepId===u.stepId && ms(b.startAt)<after)ids.push(b.id)
+      }
+    }
+    return ids
+  }
+  return conflicts(old).length?conflicts(greedy(p)):[]
 }
 
 export function repairAfterCommand(before:State,state:State,action:Action):void {

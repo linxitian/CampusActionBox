@@ -3,7 +3,7 @@ import { prepareRestore, unpack } from '../domain/Backup'
 import { copy, emptyState, usageFor } from '../domain/State'
 import type { Action, Change, DraftRecord, Reminder, State, Work } from '../domain/State'
 import type { Block } from '../domain/Contracts'
-import { checkManualSlot } from '../domain/Planner'
+import { checkManualSlot, brokenLocks } from '../domain/Planner'
 import { assertDomain, protectCalendar, requireRule } from '../domain/Rules'
 import { reconcileDesired } from '../domain/Reminder'
 import { compensate, delta, equal, fixedBefore, normalizeUpdates } from '../domain/Changes'
@@ -99,6 +99,11 @@ export class Repository {
         }
         if (moved.length) action.affected=Array.from(new Set((action.affected ?? []).concat(moved)))
         if (this.repair) this.repair(old,state,action)
+        const blocked=new Set(brokenLocks(state,action.at))
+        for(const b of state.schedule.blocks)if(blocked.has(b.id)) {
+          b.status='BLOCKED'
+          action.affected=Array.from(new Set([...(action.affected ?? []),b.itemId]))
+        }
         normalizeUpdates(old,state)
         assertDomain(state.schedule)
         reconcileDesired(state,action.at)

@@ -1,6 +1,6 @@
 import type { ChatTurn, Snapshot, DailyUsage, Preferences, AvailabilityRule, Item, SessionPolicy, PlanResult, Draft, Block } from './Contracts'
 import type { DiffRow } from './Draft'
-import { iso, deviceZone, DAY, dateKey, ms, live } from './Time'
+import { iso, deviceZone, DAY, MINUTE, dateKey, ms, live } from './Time'
 
 export interface Completion {
   id: string
@@ -207,7 +207,8 @@ export function snapshot(state: State, now: number, days = 7): Snapshot {
   const rules = new Set(s.courseRules.map(r => r.id))
   s.courseExceptions = s.courseExceptions.filter(e => rules.has(e.ruleId))
   s.blocks = s.blocks.filter(b => items.has(b.itemId) && b.source !== 'COURSE' &&
-    (b.status === 'ACTIVE' || b.status === 'BLOCKED') && ms(b.endAt) > now)
+    (b.status === 'ACTIVE' || b.status === 'BLOCKED') &&
+    ms(b.endAt) + (b.mobility==='IMMUTABLE'?(s.preferences.bufferMinutes ?? 0)*MINUTE:0) > now)
   s.dailyUsage=usageFor(state,now)
   return s
 }

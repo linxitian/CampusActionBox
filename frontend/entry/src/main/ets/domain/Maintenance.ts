@@ -2,7 +2,7 @@ import type { PlanResult, PlanRequest, Snapshot } from './Contracts'
 import type { Action, Work } from './State'
 import { snapshot } from './State'
 import { ms, live, MINUTE, DAY, occupied } from './Time'
-import { applyPlan } from './Planner'
+import { applyPlan, brokenLocks } from './Planner'
 import { improve,solveChecked } from './Horizon'
 import { expire } from './Lifecycle'
 import { executionMinutes,remaining } from './Availability'
@@ -72,6 +72,13 @@ export class Maintenance {
         if (s.blocks.some(b=>occupied(b) && b.mobility!=='IMMUTABLE' && ms(b.endAt)<=now)) {
           const a=cmd(this.uid(),s,now,'EXPIRE','EXPIRED','时段已结束，请核对剩余用时')
           await this.db.command(a,(state,action)=>{action.affected=expire(state,action.at)})
+        }
+        const blocked=new Set(brokenLocks(this.db.state,now))
+        if(blocked.size) {
+          const a=cmd(this.uid(),this.db.state.schedule,now,'REPLAN','ITEM_CHANGED','已保留需要核对的锁定时段')
+          await this.db.command(a,state=>{
+            for(const block of state.schedule.blocks)if(blocked.has(block.id))block.status='BLOCKED'
+          })
         }
         await this.db.refreshReminders(now)
       }

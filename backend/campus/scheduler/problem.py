@@ -26,6 +26,8 @@ from .timebox import (
     zone,
 )
 
+PREFERENCE_MINUTES = 15  # weight 80 offsets 20 hours, never a hard constraint
+
 Key: TypeAlias = tuple[str, str | None]
 Window: TypeAlias = tuple[int, int, int]
 
@@ -136,12 +138,16 @@ class Problem:
             check(
                 not b.stepId or b.stepId in steps and steps[b.stepId].itemId == i.id, "时段所属步骤无效。"
             )
-            if b.status not in ("ACTIVE", "BLOCKED") or b.endAt <= s.now:
+            if b.status not in ("ACTIVE", "BLOCKED"):
+                continue
+            if b.endAt <= s.now and not (
+                b.mobility == "IMMUTABLE" and upper(b.endAt) + self.buffer > self.start
+            ):
                 continue
             check(i.status in LIVE, "非活跃事项仍有执行时段。")
             if b.source == "COURSE":
                 check(i.kind == "COURSE" and b.mobility == "IMMUTABLE", "课程投影不允许移动。")
-                if b.startAt < s.horizonEnd and s.courseRules:
+                if lower(b.startAt) < self.end + self.buffer:
                     real = canonical.get(b.id)
                     check(
                         real
@@ -268,7 +274,9 @@ class Problem:
             if b.id in change_ids:
                 u.old.append(b)
             elif b.status != "BLOCKED":
-                interval = max(self.start, upper(b.startAt)), lower(b.endAt)
+                # A running session still covers the planned work. Only its future
+                # portion consumes daily budget; elapsed time is not actual progress.
+                interval = upper(b.startAt), lower(b.endAt)
                 if interval[0] < interval[1]:
                     u.kept.append(interval)
         for u in self.units.values():
@@ -280,7 +288,7 @@ class Problem:
         return (
             b.mobility == "MOVABLE"
             and b.status == "ACTIVE"
-            and b.startAt >= self.s.now
+            and b.startAt > self.s.now
             and b.endAt <= self.s.horizonEnd
             and (not self.allowed or b.itemId in self.allowed)
         )

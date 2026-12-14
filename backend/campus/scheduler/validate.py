@@ -75,7 +75,7 @@ def validate_slots(p: Problem, slots: Placement):
     )
     for u in p.units.values():
         arranged = u.kept + slots.get(u.key, [])
-        if not arranged:
+        if not u.mutable or not arranged:
             continue
         for key in u.before:
             pred = p.units.get(key)

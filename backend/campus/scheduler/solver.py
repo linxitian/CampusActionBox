@@ -10,7 +10,7 @@ from ortools.sat.python import cp_model as cp
 
 from ..dto import PlanRequest
 from ..boundary import Failure
-from .problem import Key, Problem
+from .problem import Key, Problem, PREFERENCE_MINUTES
 from .timebox import lower
 from .validate import Placement, make_result, validate_slots, total, unpack
 from .greedy import greedy
@@ -45,12 +45,16 @@ def _quality(p: Problem, slots: Placement) -> tuple[int, ...]:
         old = [(lower(b.startAt), lower(b.endAt)) for b in u.old]
         changes += max(len(old), len(times)) - len(set(times) & set(old))
         for a, b in times:
-            comfort += 300 + abs(u.policy.preferredMinutes - (b - a)) + (a - p.start) // 60
+            comfort += (
+                3600 + 2 * abs(u.policy.preferredMinutes - (b - a)) + (a - p.start) + 15 * int(a % 5 != 0)
+            )
             if u.early:
-                comfort += (a - p.start) // 300
+                comfort += (a - p.start) // 5
             for d in p.days:
                 if d.start <= a < d.end:
-                    comfort -= max((w for l, r, w in d.preferred if l <= a and b <= r), default=0)
+                    comfort -= PREFERENCE_MINUTES * max(
+                        (w for l, r, w in d.preferred if l <= a and b <= r), default=0
+                    )
                     break
     if p.s.preferences.preserveExistingPlans:
         return complete, placed, -changes, -comfort
@@ -138,12 +142,17 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
                 model.add(work == length).only_enforce_if(use)
                 model.add(work == 0).only_enforce_if(~use)
                 budget[j].append(work)
+                rewards = []
                 for left, right, weight in p.days[j].preferred:
                     reward = model.new_bool_var("")
                     model.add(reward <= use)
                     model.add(a >= left - p.start).only_enforce_if(reward)
                     model.add(b <= right - p.start).only_enforce_if(reward)
-                    comfort.append(-weight * reward)
+                    rewards.append(reward)
+                    comfort.append(-PREFERENCE_MINUTES * weight * reward)
+                # At most one matching reward per session: minimization picks the maximum.
+                if len(rewards) > 1:
+                    model.add_at_most_one(rewards)
             if pos < len(u.old):
                 old = u.old[pos]
                 da = model.new_int_var(0, span, "")
@@ -163,7 +172,7 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
             off_grid = model.new_bool_var("")
             model.add(offset == 0).only_enforce_if(~off_grid)
             # Minute-exact starts stay available for true non-grid boundaries and narrow slots.
-            comfort.extend([360 * on, 2 * mismatch, 15 * off_grid, a])
+            comfort.extend([3600 * on, 2 * mismatch, 15 * off_grid, a])
             if u.early:
                 # A small preference for an earlier start, after coverage and stability.
                 delay = model.new_int_var(0, span // 5, "")
@@ -196,6 +205,8 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
     for j, work in budget.items():
         model.add(sum(work) <= p.days[j].budget)
     for k, u in p.units.items():
+        if not u.mutable:
+            continue
         for parent in u.before:
             if parent not in p.units:
                 for x in sessions[k]:

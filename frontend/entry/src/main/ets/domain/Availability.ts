@@ -1,5 +1,5 @@
 import type { Snapshot, Block, Item, Step, AvailabilityRule } from './Contracts'
-import { calendar, dateKey, inDay, at, ms, weekday, MINUTE, occupied } from './Time'
+import { calendar, dateKey, inDay, at, ms, weekday, MINUTE } from './Time'
 import { requireRule } from './Rules'
 
 export interface Span {
@@ -125,7 +125,7 @@ export function availableMinutes(s:Snapshot,from:number,to:number):number {
 }
 
 export function executionMinutes(s:Snapshot,itemId:string,from:number,stepId?:string):number {
-  return s.blocks.filter(b=>occupied(b) && b.status!=='BLOCKED' && b.itemId===itemId &&
-    (!stepId || b.stepId===stepId)).reduce((n,b)=>
-      n+Math.max(0,Math.floor((ms(b.endAt)-Math.max(from,ms(b.startAt)))/MINUTE)),0)
+  // Planned coverage includes running sessions. Actual usage is recorded separately.
+  return minutes(s.blocks.filter(b=>b.status==='ACTIVE' && ms(b.endAt)>from && b.itemId===itemId &&
+    (!stepId || b.stepId===stepId)).map(span))
 }
