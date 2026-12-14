@@ -235,6 +235,9 @@ class Draft(Wire):
     calendar: CalendarHint | None = None
     inferredWeekCount: bool | None = None
     planDeferred: bool | None = None
+    conversation: list[ChatTurn] | None = None
+    wholePlan: bool | None = None
+    replyOnly: bool | None = None
     temporaryPreferences: Preferences | None = None
     notices: list[str] | None = None
     autoEstimateItemIds: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = None
@@ -287,10 +290,12 @@ class PreferenceRequest(Wire):
     requestId: Annotated[str, Field(min_length=1, max_length=128)]
     text: Annotated[str, Field(min_length=1)]
     current: Preferences
+    conversation: list[ChatTurn] | None = None
 
 class PreferenceResult(Wire):
     proposed: Preferences
     ambiguities: list[Ambiguity]
+    conversation: list[ChatTurn] | None = None
 
 class ValidateRequest(Wire):
     snapshot: Snapshot
@@ -345,6 +350,10 @@ class CalendarHint(Wire):
     timezone: Annotated[str, Field(min_length=1)]
     weekCount: Annotated[int, Field(ge=1, le=53)] | None
     periods: list[Period]
+
+class ChatTurn(Wire):
+    user: Annotated[str, Field(min_length=1, max_length=2000)]
+    assistant: Annotated[str, Field(min_length=1, max_length=1200)]
 
 class DailyUsage(Wire):
     localDate: date

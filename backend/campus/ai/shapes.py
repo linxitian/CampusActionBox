@@ -128,6 +128,7 @@ class RulePatch(Strict):
 
 
 class PreferencePatch(Strict):
+    reply: str | None = Field(default=None, max_length=700)
     rules: list[RulePatch] = Field(default_factory=list, max_length=40)
     maxDailyTaskMinutes: Annotated[int, Field(ge=1, le=1440)] | None = None
     breakMinutes: Annotated[int, Field(ge=0, le=1440)] | None = None
@@ -188,7 +189,35 @@ class BatchFields(Strict):
     autoPlan: bool | None = None
 
 
+class StepPiece(Strict):
+    title: Short
+    description: str | None = Field(default=None, max_length=2000)
+    minutes: Minutes | None = None
+    estimate: Three | None = None
+
+
+class StepEdit(Strict):
+    index: Index
+    action: Literal["ADD", "UPDATE", "REMOVE", "MOVE", "SPLIT", "MERGE", "DEPEND"]
+    step: Index | None = None
+    through: Index | None = None
+    position: Index | None = None
+    title: Short | None = None
+    description: str | None = Field(default=None, max_length=2000)
+    minutes: Minutes | None = None
+    estimate: Three | None = None
+    pieces: list[StepPiece] = Field(default_factory=list, max_length=20)
+    after: list[Index] | None = Field(default=None, max_length=30)
+    deadlineAt: AwareDatetime | None = None
+    earliestStartAt: AwareDatetime | None = None
+    executionWindows: list[Interval] | None = None
+    maxSession: Annotated[int, Field(ge=1, le=1440)] | None = None
+    splittable: bool | None = None
+
+
 class Refinement(Strict):
+    reply: str | None = Field(default=None, max_length=700)
+    stepEdits: list[StepEdit] = Field(default_factory=list, max_length=50)
     batch: BatchFields | None = None
     allCourses: CourseBatch | None = None
     calendar: CalendarPatch | None = None

@@ -216,15 +216,41 @@ def relative_day(text: str, ref: date) -> date | None:
     return None
 
 
+_DURATION = (
+    r"(?:\d+(?:\.\d+)?|[一二三四五六七八九十两半]+)\s*(?:个半|个)?"
+    r"(?:小时|分钟|刻钟|分(?!之)|mins?\b|h(?:ours?)?\b)"
+)
+
+
+def fixed_time_evidence(text: str) -> tuple[bool, bool]:
+    """A reminder offset cannot give an activity an end time."""
+    raw = re.sub(
+        rf"(?:提前|开始前|会前|课前)\s*{_DURATION}|{_DURATION}\s*(?:前|后)?(?:提醒|通知)",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    clocks = re.findall(
+        r"(?:[0-2]?\d|[一二三四五六七八九十两]+)\s*(?:[:：]\d{1,2}|点|时(?!间)|[ap]m\b)",
+        raw,
+        re.IGNORECASE,
+    )
+    compact_range = re.search(
+        r"(?<![\d-])[一二三四五六七八九十两\d]{1,3}\s*(?:点|时|[:：]\d\d)?\s*"
+        r"[-~—–～至到]\s*(?:上午|中午|下午|晚上)?\s*[一二三四五六七八九十两\d]{1,3}"
+        r"(?:点|时|[:：]\d\d)",
+        raw,
+    )
+    return len(clocks) >= 2 or bool(compact_range), bool(re.search(_DURATION, raw, re.IGNORECASE))
+
+
 def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bool) -> list[str]:
     if f.kind == "COURSE":
         if f.intent == "MOVE_CLASS" and re.search(
             r"结束时间(?:另行|另|待|未)|结束(?:另行|待定|未知)|时长待定", f.evidence
         ):
             f.endAt = None
-        explicit_course = _explicit_dates(
-            f.evidence, (f.originalLocalDate or s.now.date()).year
-        )
+        explicit_course = _explicit_dates(f.evidence, (f.originalLocalDate or s.now.date()).year)
         if (
             f.intent in ("MOVE_CLASS", "CANCEL_CLASS")
             and has_images
@@ -241,9 +267,23 @@ def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bo
     base = f.startAt if f.kind == "FIXED" else f.deadlineAt
     explicit = _explicit_dates(evidence, (base or anchor or s.now).astimezone(tz).date().year)
     confirmed_explicit = bool(base and base.astimezone(tz).date() in explicit)
-    relative = None if confirmed_explicit else relative_day(evidence, (anchor or s.now).astimezone(tz).date())
+    relative = (
+        None if confirmed_explicit else relative_day(evidence, (anchor or s.now).astimezone(tz).date())
+    )
     notices = []
+    if f.kind == "FIXED":
+        clock_range, length = fixed_time_evidence(evidence)
+        if not length:
+            f.minutes = None
+        if not length and not clock_range and (f.startAt or f.startClock):
+            f.endAt = f.endClock = None
     if relative and not anchor:
+        # Keep only supported clocks until the screenshot's publication date is known.
+        if f.kind == "FIXED":
+            if f.startAt:
+                f.startClock = f.startAt.astimezone(tz).strftime("%H:%M")
+            if f.endAt:
+                f.endClock = f.endAt.astimezone(tz).strftime("%H:%M")
         f.startAt = f.endAt = f.deadlineAt = None
         return ["截图中的相对日期缺少通知发布时间，请核对具体日期。"]
     if base and relative:
@@ -257,21 +297,6 @@ def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bo
             else:
                 f.deadlineAt = f.deadlineAt.astimezone(tz) + shift
             notices.append("已按通知发布时间核对相对日期。")
-    if f.kind == "FIXED" and f.endAt:
-        # Prevent a model from treating an unspecified duration as a default one-hour meeting.
-        times = re.findall(
-            r"(?:[0-2]?\d|[一二三四五六七八九十两]+)\s*(?:[:：]\d{1,2}|点|时(?!间))", evidence
-        )
-        # Date separators (2026-12-13) and room numbers (B-310) are not time ranges.
-        duration_given = re.search(
-            r"(?:\d+(?:\.\d+)?|[一二三四五六七八九十两半]+)\s*(?:个半|个)?(?:小时|分钟|刻钟)"
-            r"|(?<![\d-])[一二三四五六七八九十两\d]{1,3}\s*(?:点|时|[:：]\d\d)?\s*"
-            r"[-~—–～至到]\s*(?:上午|中午|下午|晚上)?\s*[一二三四五六七八九十两\d]{1,3}"
-            r"(?:点|时|[:：]\d\d)",
-            evidence,
-        )
-        if len(times) < 2 and not duration_given:
-            f.endAt = None
     return notices
 
 

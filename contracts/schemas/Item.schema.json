@@ -1387,6 +1387,19 @@
         "planDeferred": {
           "type": "boolean"
         },
+        "conversation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatTurn"
+          },
+          "maxItems": 12
+        },
+        "wholePlan": {
+          "type": "boolean"
+        },
+        "replyOnly": {
+          "type": "boolean"
+        },
         "temporaryPreferences": {
           "anyOf": [
             {
@@ -1674,6 +1687,13 @@
         },
         "current": {
           "$ref": "#/$defs/Preferences"
+        },
+        "conversation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatTurn"
+          },
+          "maxItems": 12
         }
       },
       "required": [
@@ -1694,6 +1714,13 @@
           "items": {
             "$ref": "#/$defs/Ambiguity"
           }
+        },
+        "conversation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatTurn"
+          },
+          "maxItems": 12
         }
       },
       "required": [
@@ -2075,6 +2102,26 @@
         "timezone",
         "weekCount",
         "periods"
+      ],
+      "additionalProperties": false
+    },
+    "ChatTurn": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "assistant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        }
+      },
+      "required": [
+        "user",
+        "assistant"
       ],
       "additionalProperties": false
     },

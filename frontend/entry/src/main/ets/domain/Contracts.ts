@@ -254,6 +254,9 @@ export interface Draft {
   calendar?: CalendarHint
   inferredWeekCount?: boolean
   planDeferred?: boolean
+  conversation?: Array<ChatTurn>
+  wholePlan?: boolean
+  replyOnly?: boolean
   temporaryPreferences?: Preferences | null
   notices?: Array<string>
   autoEstimateItemIds?: Array<string>
@@ -314,11 +317,13 @@ export interface PreferenceRequest {
   requestId: string
   text: string
   current: Preferences
+  conversation?: Array<ChatTurn>
 }
 
 export interface PreferenceResult {
   proposed: Preferences
   ambiguities: Array<Ambiguity>
+  conversation?: Array<ChatTurn>
 }
 
 export interface ValidateRequest {
@@ -381,6 +386,11 @@ export interface CalendarHint {
   timezone: string
   weekCount: number | null
   periods: Array<Period>
+}
+
+export interface ChatTurn {
+  user: string
+  assistant: string
 }
 
 export interface DailyUsage {

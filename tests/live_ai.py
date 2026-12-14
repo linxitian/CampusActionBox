@@ -111,6 +111,53 @@ def main():
         assert any(q["field"]=="endAt" and q["blocking"] for q in d["ambiguities"])
         assert not list_of(d,"BLOCK")
         print("PASS missing end remains unresolved",flush=True)
+    if "dialogue" in selected:
+        d=call("ai/import/analyze",dict(snapshot=s,referenceAt=None,
+            text="自动规划周五下午五点前完成的数据结构实验报告，先整理数据，再写报告，最后校对。"))
+        original=list_of(d,"STEP")
+        assert len(original)>=2 and d["plan"] and d["plan"]["operations"]
+        def ask(draft,line):
+            answer=call("ai/draft/refine",dict(snapshot=s,draft=draft,instruction=line))
+            assert answer["id"]==draft["id"] and answer["draftRevision"]==draft["draftRevision"]+1
+            return answer
+        d=ask(d,"把第二步拆成两步，分别叫撰写方法和撰写结论，预计各用20分钟。")
+        split=list_of(d,"STEP")
+        assert len(split)==len(original)+1
+        assert [x["estimatedMinutes"] for x in split[1:3]]==[20,20]
+        assert split[0]["id"]==original[0]["id"]
+        d=ask(d,"刚才拆出的后一步再加10分钟。")
+        extended=list_of(d,"STEP")
+        assert extended[2]["estimatedMinutes"]==30 and extended[1]["estimatedMinutes"]==20
+        assert [x["id"] for x in extended]==[x["id"] for x in split]
+        d=ask(d,"把第二步和第三步合并，叫撰写正文。")
+        merged=list_of(d,"STEP")
+        assert len(merged)==len(original) and merged[1]["estimatedMinutes"]==50
+        answer=ask(d,"为什么这么安排？只解释，不要修改任何内容。")
+        assert answer.get("replyOnly") and answer["plan"]==d["plan"]
+        assert answer["operations"]==d["operations"] and len(answer["conversation"])==5
+        print("PASS automatic steps, split, follow-up +10, merge and explanation without replanning",flush=True)
+    if "partial" in selected:
+        d=call("ai/import/analyze",dict(snapshot=s,referenceAt=None,
+            text="明天15:00学院组会，提前15分钟提醒我，结束时间待定。"))
+        event=list_of(d,"ITEM")[0]
+        assert not list_of(d,"BLOCK") and event["pendingTime"]["startMinute"]==900
+        assert event["reminderMinutes"]==15 and not any(q["blocking"] for q in d["ambiguities"])
+        assert d["plan"] is None
+        done=call("ai/draft/refine",dict(snapshot=s,draft=d,instruction="开45分钟，地点在A205。"))
+        block=list_of(done,"BLOCK")[0]
+        assert block["startAt"].startswith("2026-12-01T15:00") and block["endAt"].startswith("2026-12-01T15:45")
+        assert list_of(done,"ITEM")[0]["location"]=="A205"
+        print("PASS incomplete meeting, explicit reminder and later duration and location",flush=True)
+    if "replan" in selected:
+        data=json.loads((ROOT/"contracts/fixtures/plan-request.json").read_text())
+        proposal=call("schedule/replan",data,"PlanResult")
+        validation=client.post("schedule/validate",json={"snapshot":data["snapshot"],"result":proposal,
+            "affectedItemIds":data["affectedItemIds"]})
+        validation.raise_for_status()
+        assert validation.json()["valid"] and proposal["operations"]
+        print("Validated replan mode",proposal["replanMode"],flush=True)
+        assert proposal["replanMode"]=="ASSISTED", "Model guidance unavailable, deterministic fallback used"
+        print("PASS assisted replan and independent constraint validation",flush=True)
     client.close()
 
 

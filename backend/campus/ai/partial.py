@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from ..dto import Block, Draft, Item, PendingTime, Snapshot, UpsertBlock, UpsertItem
 from ..scheduler.timebox import check, exact, local, zone
-from .semantics import _explicit_dates, relative_day, uid
+from .semantics import _explicit_dates, relative_day, uid, fixed_time_evidence
 from .shapes import Edit, Finding
 
 _RELATIVE = re.compile(
@@ -26,7 +26,7 @@ def minute(clock: str | None, stamp: datetime | None, tz) -> int | None:
     return None
 
 
-def facts(f: Finding, original: Finding, s: Snapshot, ref: datetime | None, images: bool) -> PendingTime:
+def facts(f: Finding, s: Snapshot, ref: datetime | None, images: bool) -> PendingTime:
     tz = zone(s.preferences.timezone)
     anchor = ref or f.publishedAt or (None if images else s.now)
     day = (anchor or s.now).astimezone(tz).date()
@@ -41,8 +41,8 @@ def facts(f: Finding, original: Finding, s: Snapshot, ref: datetime | None, imag
     return PendingTime(
         localDate=date_value,
         relativeDay=rel[0] if unresolved else None,
-        startMinute=minute(f.startClock, f.startAt or (original.startAt if unresolved else None), tz),
-        endMinute=minute(f.endClock, f.endAt or (original.endAt if unresolved else None), tz),
+        startMinute=minute(f.startClock, f.startAt, tz),
+        endMinute=minute(f.endClock, f.endAt, tz),
         minutes=f.minutes if f.minutes and f.minutes <= 1440 else None,
     )
 
@@ -211,6 +211,13 @@ def normalize_edit_time(
     e: Edit, item: Item, instruction: str, items: list[Item], s: Snapshot, d: Draft
 ) -> Edit:
     """Anchor a date to its own clause, never to another item's date in the preview."""
+    if item.kind == "FIXED" and e.reminderMinutes is not None:
+        clock_range, length = fixed_time_evidence(instruction)
+        e = e.model_copy(deep=True)
+        if not length:
+            e.minutes = None
+            if not clock_range and not re.search(r"结束|持续|开到|截止|到\s*\d", instruction):
+                e.endClock = e.endAt = None
     if item.kind == "COURSE" or not (
         e.startAt or e.endAt or e.deadlineAt or e.earliestStartAt or e.localDate
     ):

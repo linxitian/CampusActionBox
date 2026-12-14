@@ -29,11 +29,11 @@ from ..dto import (
 from ..scheduler.api import compute
 from ..scheduler.timebox import zone, check
 from ..scheduler.ordering import estimate
-from . import prompts
+from . import prompts, conversation
 from .provider import Provider, prepare_image
 from .shapes import Findings, Parts, Three, PreferencePatch, Refinement
-from .semantics import breakdown, preferences
-from .drafts import create_draft, refine, refine_context, initial_request, summarize
+from .semantics import allocate, breakdown, preferences
+from .drafts import create_draft, refine, refine_context, initial_request, summarize, set_steps, values
 from .partial import allow_partial
 from .academic import course_items, sessions
 
@@ -95,7 +95,10 @@ def context(s: Snapshot, reference: datetime | None, images: bool) -> dict:
 
 async def try_plan(request: Request, d: Draft, payload):
     try:
-        d.plan = await compute(request, payload)
+        if d.wholePlan:
+            d.plan = await compute(request, payload, automatic=True)
+        else:
+            d.plan = await compute(request, payload)
     except Failure as exc:
         # The editable proposal already passed overlay and revision checks.
         # Do not discard it when the compute service has no capacity.
@@ -108,10 +111,21 @@ async def try_plan(request: Request, d: Draft, payload):
         d.planDeferred = True
 
 
-async def propose(request: Request, s: Snapshot, d: Draft, rid: str):
+async def propose(
+    request: Request,
+    s: Snapshot,
+    d: Draft,
+    rid: str,
+    message: str,
+    previous: Draft | None = None,
+    reply: str | None = None,
+):
     payload = initial_request(s, d, rid)
     if payload:
         await try_plan(request, d, payload)
+    d.conversation = conversation.append(
+        d.conversation, message, conversation.result_text(d, previous, reply)
+    )
     return result(d)
 
 
@@ -125,19 +139,36 @@ def _line(payload: dict) -> bytes:
 
 async def _understand(provider: Provider, found: Findings) -> None:
     for f in found.items:
-        if (f.intent == "NEW" and f.kind == "FLEXIBLE" and not f.steps and not f.deadlineAt
-                and re.fullmatch(r"(?:参加)?(?:班会|组会|例会|开会|校会|讲座|学术讲座|考试|面试|答辩)[。！]?", f.evidence.strip())):
+        if (
+            f.intent == "NEW"
+            and f.kind == "FLEXIBLE"
+            and not f.steps
+            and not f.deadlineAt
+            and re.fullmatch(
+                r"(?:参加)?(?:班会|组会|例会|开会|校会|讲座|学术讲座|考试|面试|答辩)[。！]?",
+                f.evidence.strip(),
+            )
+        ):
             # A title-only meeting has a missing time, not an open-ended study window.
             f.kind = "FIXED"
             f.startAt = f.endAt = f.localDate = None
         if f.intent != "NEW" or f.kind not in ("PROJECT", "FLEXIBLE"):
             continue
         if not f.steps and (
-            f.kind == "PROJECT" or re.search("实验报告|课程设计|毕业论文|项目开发", f.title)
+            f.kind == "PROJECT"
+            or f.autoPlan
+            or f.deadlineAt
+            or (f.minutes or 0) >= 60
+            or (f.estimate and f.estimate.m >= 60)
+            or re.search(
+                r"报告|设计|论文|开发|复习|备考|预习|实验|制作|作业|调研|项目|课程|策划|方案|答辩准备|演示|汇报",
+                f.title,
+            )
         ):
             try:
                 extra = await provider.ask(
-                    Parts, prompts.BREAKDOWN,
+                    Parts,
+                    prompts.BREAKDOWN,
                     {"title": f.title, "description": f.description, "minutes": f.minutes},
                 )
                 f.steps = extra.steps
@@ -170,10 +201,11 @@ async def _stream_analyze(
         summarize(d)
         payload = initial_request(s, d, rid)
         if payload:
-            yield _line(
-                {"type": "stage", "stage": "PLANNING", "message": "正在结合已有日程规划"}
-            )
+            yield _line({"type": "stage", "stage": "PLANNING", "message": "正在结合已有日程规划"})
             await try_plan(request, d, payload)
+        d.conversation = conversation.append(
+            [], text or f"导入 {len(images)} 张图片", conversation.result_text(d)
+        )
         yield _line({"type": "stage", "stage": "DONE", "message": "预览生成完成"})
         yield _line({"type": "result", "draft": d.model_dump(mode="json", exclude_unset=True)})
     except Exception as exc:
@@ -225,7 +257,7 @@ async def analyze(request: Request):
     if request.url.path.endswith("/analyze"):
         allow_partial(d, s)
         summarize(d)
-        return await propose(request, s, d, rid)
+        return await propose(request, s, d, rid, text or f"导入 {len(images)} 张图片")
     return result(d)
 
 
@@ -239,6 +271,8 @@ async def split_task(request: Request):
     )
     parts = await request.app.state.model.ask(Parts, prompts.BREAKDOWN, payload)
     steps, edges = breakdown(item, parts.steps, data.preferences)
+    if steps and item.estimatedMinutes:
+        allocate(steps, item.estimatedMinutes)
     return result(BreakdownResult(steps=steps, dependencies=edges, warnings=[]))
 
 
@@ -277,27 +311,108 @@ async def refine_draft(request: Request):
         "instruction": data.instruction,
         "items": refine_context(data.draft, data.snapshot),
         **context(data.snapshot, None, False),
+        **conversation.details(data.draft, data.snapshot),
     }
     d = data.draft
     courses = course_items(d)
     if courses:
-        payload["lastPeriod"] = max((r.endPeriod or 0 for i in courses for r in sessions(d, i)), default=0)
-        payload["lastTeachingWeek"] = max((w for i in courses for r in sessions(d, i) for w in r.weeks), default=0)
-        payload["proposedCalendar"] = (d.calendar.model_dump(mode="json", exclude={"id"}) if d.calendar else None)
+        payload["lastPeriod"] = max(
+            (r.endPeriod or 0 for i in courses for r in sessions(d, i)), default=0
+        )
+        payload["lastTeachingWeek"] = max(
+            (w for i in courses for r in sessions(d, i) for w in r.weeks), default=0
+        )
+        payload["proposedCalendar"] = (
+            d.calendar.model_dump(mode="json", exclude={"id"}) if d.calendar else None
+        )
         if d.inferredWeekCount:
             payload["weekCountIsLowerBound"] = True
     if not d.operations:
         payload["unresolved"] = [a.message for a in d.ambiguities][:10]
-    patch = await request.app.state.model.ask(Refinement, prompts.REFINE, payload)
+    check(
+        bool(data.instruction.strip()) and len(data.instruction) <= 2000,
+        "请将这轮指令控制在 2000 字以内。",
+    )
+    prompt = prompts.REFINE + conversation.CONVERSATION_RULES + conversation.STEP_RULES
+    patch = await request.app.state.model.ask(Refinement, prompt, payload)
+    # A question must not run another solver, regenerate block IDs or undo a manual slot.
+    # Only the dialogue is accepted by the mobile client for this kind of response.
+    if (patch.reply or patch.questions) and not any(
+        (
+            patch.edits,
+            patch.stepEdits,
+            patch.additions,
+            patch.batch,
+            patch.allCourses,
+            patch.calendar,
+            patch.publishedAt,
+            patch.temporary and patch.temporary.model_dump(exclude_defaults=True),
+        )
+    ):
+        d = data.draft.model_copy(deep=True)
+        d.draftRevision += 1
+        d.replyOnly = True
+        d.conversation = conversation.append(
+            d.conversation, data.instruction, patch.reply or patch.questions[0]
+        )
+        return result(d)
     d = refine(data.draft, data.snapshot, patch, data.instruction)
-    return await propose(request, data.snapshot, d, data.requestId)
+    prior = {i.id: i for i in values(data.draft, "ITEM")}
+    for item in values(d, "ITEM"):
+        if item.kind not in ("PROJECT", "FLEXIBLE") or item.pendingTime:
+            continue
+        previous = prior.get(item.id)
+        if previous and not previous.pendingTime:
+            continue
+        if any(x.itemId == item.id for x in values(d, "STEP") + data.snapshot.steps):
+            continue
+        try:
+            pieces = await request.app.state.model.ask(
+                Parts,
+                prompts.BREAKDOWN,
+                item.model_dump(
+                    mode="json", include={"title", "description", "estimatedMinutes", "deadlineAt"}
+                ),
+            )
+            if pieces.steps:
+                set_steps(d, item, pieces.steps, data.snapshot, item.estimatedMinutes)
+        except Failure:
+            d.notices = [*(d.notices or []), f"「{item.title}」暂未完成拆解，已保留整项任务。"]
+    return await propose(
+        request, data.snapshot, d, data.requestId, data.instruction, data.draft, patch.reply
+    )
 
 
 @router.post("/preferences/parse")
 async def parse_preferences(request: Request):
     data = await read_json(request, PreferenceRequest)
+    current = data.current.model_dump(mode="json", exclude={"rules"}, exclude_none=True)
+    current["rules"] = [
+        r.model_dump(mode="json", exclude={"reason"}, exclude_none=True) for r in data.current.rules[:160]
+    ]
     patch = await request.app.state.model.ask(
-        PreferencePatch, prompts.PREFERENCE, {"instruction": data.text, "timezone": data.current.timezone}
+        PreferencePatch,
+        prompts.PREFERENCE + conversation.CONVERSATION_RULES,
+        {
+            "instruction": data.text,
+            "timezone": data.current.timezone,
+            "current": current,
+            "history": conversation.history(data.conversation),
+        },
     )
     proposed, questions = preferences(data.current, patch)
-    return result(PreferenceResult(proposed=proposed, ambiguities=questions))
+    if patch.reply and not any(q.blocking for q in questions) and proposed == data.current:
+        questions = []
+    answer = (
+        questions[0].message
+        if questions
+        else (patch.reply if proposed == data.current else None)
+        or f"建议每天最多安排 {proposed.maxDailyTaskMinutes} 分钟，任务间休息 {proposed.breakMinutes} 分钟。"
+    )
+    return result(
+        PreferenceResult(
+            proposed=proposed,
+            ambiguities=questions,
+            conversation=conversation.append(data.conversation, data.text, answer),
+        )
+    )

@@ -32,7 +32,8 @@ async def compute(request: Request, payload: PlanRequest, *, automatic: bool = F
 
 @router.post("/schedule/plan")
 async def schedule(request: Request):
-    return result(await compute(request, await read_json(request, PlanRequest)))
+    data = await read_json(request, PlanRequest)
+    return result(await compute(request, data, automatic=data.reason in ("MANUAL", "INITIAL")))
 
 
 @router.post("/schedule/replan")

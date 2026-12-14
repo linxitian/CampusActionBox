@@ -7,7 +7,7 @@ import pytest
 
 from campus.ai.drafts import create_draft, initial_request, overlay, refine, refine_context, values
 from campus.ai.partial import allow_partial
-from campus.ai.shapes import Finding, Findings, Refinement, Three
+from campus.ai.shapes import Finding, Findings, Parts, Refinement, Three
 from campus.boundary import Failure, validator
 from campus.dto import Draft, PlanRequest, Snapshot
 from campus.scheduler.solver import solve
@@ -260,7 +260,10 @@ def test_busy_solver_keeps_proposal_and_returns_no_operations_on_formal_calendar
 ):
     s = empty(plan)
 
-    async def ask(*args):
+    async def ask(schema, *args):
+        if schema is Parts:
+            return Parts(steps=[])
+        assert schema is Findings
         return Findings(
             items=[Finding(title="交表", evidence="今天交表", kind="FLEXIBLE", minutes=30, autoPlan=True)]
         )
@@ -281,3 +284,33 @@ def test_busy_solver_keeps_proposal_and_returns_no_operations_on_formal_calendar
     )
     assert r.status_code == 200 and r.json()["planDeferred"] and r.json()["plan"] is None
     assert len(r.json()["operations"]) == 1
+
+
+@pytest.mark.parametrize("images", [False, True])
+def test_reminder_offset_is_not_a_meeting_duration_even_on_relative_screenshot(plan, images):
+    s = empty(plan)
+    f = event()
+    f.evidence = "明天15:00组会，提前15分钟提醒，结束时间待定"
+    f.minutes = f.reminderMinutes = 15
+    f.endAt = datetime.fromisoformat("2026-12-01T16:00+08:00")
+    f.endClock = "16:00"
+    d = create_draft(Findings(items=[f]), s, None, images)
+    allow_partial(d, s)
+    assert not values(d, "BLOCK")
+    h = values(d, "ITEM")[0].pendingTime
+    assert h.startMinute == 900 and h.endMinute is None and h.minutes is None
+    assert (h.localDate is None) == images
+    d = patch(
+        d,
+        s,
+        {"edits": [dict(index=1, minutes=10, reminderMinutes=10, endClock="15:10")]},
+        "改成提前十分钟提醒我",
+    )
+    assert values(d, "ITEM")[0].pendingTime.endMinute is None
+    assert values(d, "ITEM")[0].reminderMinutes == 10
+    assert not values(d, "BLOCK")
+    if not images:
+        d = patch(
+            d, s, {"edits": [dict(index=1, minutes=45, reminderMinutes=15)]}, "开45分钟，开始前15分钟提醒"
+        )
+        assert values(d, "BLOCK")[0].endAt.minute == 45

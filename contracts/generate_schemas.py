@@ -71,7 +71,13 @@ D['CalendarHint']=obj(dict(id=ID,name=S,week1Monday=nul(DATE),timezone=S,weekCou
 extend('Item', reminderMinutes=nul(integer(-1, 43200)), importance=SCORE,
        pendingCourses={'type':'array','items':ref('PendingCourse'),'maxItems':99}, pendingTime=nul(ref('PendingTime')))
 extend('Snapshot', pendingCalendars=arr(ref('CalendarHint')))
-extend('Draft', calendar=ref('CalendarHint'), inferredWeekCount=B, planDeferred=B)
+D['ChatTurn']=obj(dict(user={'type':'string','minLength':1,'maxLength':2000},
+    assistant={'type':'string','minLength':1,'maxLength':1200}))
+HISTORY={'type':'array','items':ref('ChatTurn'),'maxItems':12}
+extend('Draft', calendar=ref('CalendarHint'), inferredWeekCount=B, planDeferred=B,
+       conversation=HISTORY, wholePlan=B, replyOnly=B)
+extend('PreferenceRequest', conversation=HISTORY)
+extend('PreferenceResult', conversation=HISTORY)
 extend('Preferences', bufferMinutes=integer(0, 180), maxSessionMinutes=integer(1, 1440),
        defaultSplittable=B)
 D['DailyUsage']=obj(dict(localDate=DATE, minutes=integer(0, 1440)))
