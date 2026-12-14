@@ -89,19 +89,3 @@ tools/dev.sh verify
 ## Privacy & Runtime Notes
 
 The backend is a stateless FastAPI compute service. Automatic replanning strips titles, descriptions, locations, and instructor names; explicit AI import and refinement requests send only the current input and required schedule context (see [API Reference](docs/API.md)). System notifications, desktop cards, and background tasks depend on device and app permissions.
-
-## Contributors
-
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request.
-
-<table>
-  <tr>
-    <td align="center">
-      <a href="https://github.com/linxitian">
-        <img src="https://avatars.githubusercontent.com/u/99585804?v=4" width="64" alt="linxitian" /><br />
-        <sub><b>linxitian</b></sub>
-      </a><br />
-      <sub>Creator &amp; Maintainer</sub>
-    </td>
-  </tr>
-</table>

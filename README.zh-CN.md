@@ -67,9 +67,3 @@ tools/dev.sh verify
 | [测试计划](docs/TEST_PLAN.md) · [部署](deploy/README.md) | 验收项目、容器文件和远程配置 |
 
 后端是无状态 FastAPI 计算服务。自动重排请求移除事项标题、描述、地点和教师等内容。用户主动发起识别或调整会发送本次输入和所需日程，实际处理范围请见 [接口说明](docs/API.md)。系统通知、桌面卡片和后台能力受设备和应用授权约束。
-
-## 贡献者
-
-欢迎通过 Issue 与 Pull Request 参与改进，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-- [@linxitian](https://github.com/linxitian) — 项目作者与维护者
