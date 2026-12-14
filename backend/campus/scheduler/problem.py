@@ -121,6 +121,8 @@ class Problem:
             check(
                 e.predecessorId in steps
                 and e.successorId in steps
+                and steps[e.predecessorId].status != "CANCELLED"
+                and steps[e.successorId].status != "CANCELLED"
                 and steps[e.predecessorId].itemId == steps[e.successorId].itemId,
                 "依赖两端应属于同一任务。",
             )

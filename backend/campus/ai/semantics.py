@@ -90,15 +90,17 @@ def breakdown(item: Item, parts: list[Part], prefs: Preferences) -> tuple[list[S
 
 
 def allocate(steps: list[Step], minutes: int):
-    check(minutes >= len(steps), "目标预计时长小于步骤数量。")
-    original = sum(x.estimatedMinutes for x in steps)
-    left = minutes
-    for j, s in enumerate(steps):
-        size = max(1, round(minutes * s.estimatedMinutes / original))
-        s.remainingMinutes = s.estimatedMinutes = (
-            left if j == len(steps) - 1 else min(size, left - len(steps) + j + 1)
-        )
-        left -= s.estimatedMinutes
+    active = [s for s in steps if s.status not in ("CANCELLED", "COMPLETED")]
+    used = [max(0, s.estimatedMinutes - s.remainingMinutes) for s in active]
+    target = minutes - sum(used)
+    check(active and target >= len(active), "目标时长不足以保留已有进度和未完成步骤。")
+    original = sum(max(1, x.remainingMinutes) for x in active)
+    left = target
+    for j, s in enumerate(active):
+        size = max(1, round(target * max(1, s.remainingMinutes) / original))
+        s.remainingMinutes = left if j == len(active) - 1 else min(size, left - len(active) + j + 1)
+        s.estimatedMinutes = used[j] + s.remainingMinutes
+        left -= s.remainingMinutes
 
 
 def preferences(current: Preferences, patch: PreferencePatch) -> tuple[Preferences, list[Ambiguity]]:
@@ -116,37 +118,49 @@ def preferences(current: Preferences, patch: PreferencePatch) -> tuple[Preferenc
     ]:
         if (v := getattr(patch, name)) is not None:
             setattr(proposed, name, v)
+    expanded = []
     for part in patch.rules:
         check(
-            part.start < part.end and bool(part.days) != bool(part.localDate),
+            part.start != part.end and bool(part.days) != bool(part.localDate),
             "请提供明确的偏好日期和时段。",
         )
         for d in dict.fromkeys(part.days or [None]):
-            new = AvailabilityRule(
-                weekday=d,
-                localDate=part.localDate,
-                startMinute=part.start,
-                endMinute=part.end,
-                kind=part.kind,
-                weight=80 if part.kind == "PREFERRED" else 100,
-                reason=part.reason[:120],
-            )
-
-            def match(r):
-                return (
-                    r.weekday == d
-                    and r.localDate == part.localDate
-                    and r.kind == part.kind
-                    and (
-                        part.operation == "REPLACE"
-                        or r.startMinute == part.start
-                        and r.endMinute == part.end
+            intervals = [(d, part.localDate, part.start, part.end if part.end > part.start else 1440)]
+            if 0 < part.end < part.start:
+                intervals.append(
+                    (
+                        d % 7 + 1 if d else None,
+                        part.localDate + timedelta(days=1) if part.localDate else None,
+                        0,
+                        part.end,
                     )
                 )
+            for day, local_date, start, end in intervals:
+                new = AvailabilityRule(
+                    weekday=day,
+                    localDate=local_date,
+                    startMinute=start,
+                    endMinute=end,
+                    kind=part.kind,
+                    weight=80 if part.kind == "PREFERRED" else 100,
+                    reason=part.reason[:120],
+                )
+                expanded.append((part.operation, new))
 
-            proposed.rules = [r for r in proposed.rules if not match(r)]
-            if part.operation != "REMOVE":
-                proposed.rules.append(new)
+    def scope(r):
+        return r.weekday, r.localDate, r.kind
+
+    # Clear previous rules only once, before adding any piece of this turn.
+    replaced = {scope(r) for op, r in expanded if op == "REPLACE"}
+    proposed.rules = [r for r in proposed.rules if scope(r) not in replaced]
+    for op, new in expanded:
+        proposed.rules = [
+            r
+            for r in proposed.rules
+            if scope(r) != scope(new) or (r.startMinute, r.endMinute) != (new.startMinute, new.endMinute)
+        ]
+        if op != "REMOVE":
+            proposed.rules.append(new)
     if (
         not proposed.minSessionMinutes
         <= proposed.preferredSessionMinutes
@@ -168,27 +182,61 @@ EXPLICIT_DATE = re.compile(
 TEACHING_WEEK = re.compile(r"第\s*(?:\d{1,2}|[一二三四五六七八九十两]+)\s*(?:教学)?周")
 
 
-def _explicit_dates(text: str, default_year: int) -> set[date]:
+def _explicit_dates(text: str, anchor: date | int) -> set[date]:
+    """Never interpret a full date a second time using the current year."""
     found: set[date] = set()
-    for m in re.finditer(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})", text):
+    year = anchor if isinstance(anchor, int) else anchor.year
+    for m in EXPLICIT_DATE.finditer(text):
+        fields = [int(x) for x in re.findall(r"\d+", m[0])]
+        if len(fields) == 3:
+            y, month, day = fields
+        else:
+            month, day = fields
+            y = year
+            before = text[max(0, m.start() - 4) : m.start()]
+            if "去年" in before:
+                y -= 1
+            elif "明年" in before or (
+                "今年" not in before and isinstance(anchor, date) and anchor.month >= 10 and month <= 3
+            ):
+                y += 1
         try:
-            found.add(date(int(m[1]), int(m[2]), int(m[3])))
-        except ValueError:
-            pass
-    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]", text):
-        try:
-            found.add(date(default_year, int(m[1]), int(m[2])))
-        except ValueError:
-            pass
-    for m in re.finditer(r"(?<![\d/.-])(\d{1,2})/(\d{1,2})(?![\d/.-])", text):
-        try:
-            found.add(date(default_year, int(m[1]), int(m[2])))
+            found.add(date(y, month, day))
         except ValueError:
             pass
     return found
 
 
+_DAY_TOKEN = re.compile(
+    r"大后天|后天|今天|今晚|今日|明天|明晚|明早|明日|月底|月末|本月结束|"
+    r"(?:\d{1,3}|[一二两三四五六七八九十])天后|(?:本|这|下下?)?(?:周|星期)[一二三四五六日天]"
+)
+
+
+def date_clause(text: str, title: str, kind: str) -> str:
+    """Choose the clause for this action when the provider quotes the entire notice."""
+    if len(_DAY_TOKEN.findall(text)) + len(EXPLICIT_DATE.findall(text)) < 2:
+        return text
+    clauses = [
+        c for c in re.split(r"[，,。！？；;\n]", text) if _DAY_TOKEN.search(c) or EXPLICIT_DATE.search(c)
+    ]
+    name = normalized(title)
+    matching = [c for c in clauses if name and name in normalized(c)]
+    if len(matching) == 1:
+        return matching[0]
+    if kind in ("FLEXIBLE", "PROJECT"):
+        due = [c for c in clauses if re.search(r"截止|提交|交报告|交作业|完成", c)]
+        if len(due) == 1:
+            return due[0]
+    return text
+
+
 def relative_day(text: str, ref: date) -> date | None:
+    if EXPLICIT_DATE.search(text) or TEACHING_WEEK.search(text):
+        return None
+    tokens = _DAY_TOKEN.findall(text)
+    if len(set(tokens)) > 1:
+        return None
     if "大后天" in text:
         return ref + timedelta(days=3)
     if re.search(r"明天|明晚|明早|明日", text):
@@ -203,8 +251,6 @@ def relative_day(text: str, ref: date) -> date | None:
         n = match[1]
         number = int(n) if n.isdecimal() else 2 if n == "两" else "零一二三四五六七八九十".index(n)
         return ref + timedelta(days=number)
-    if EXPLICIT_DATE.search(text) or TEACHING_WEEK.search(text):
-        return None
     if match := re.search(r"(本|这|下|下下)?(?:周|星期)([一二三四五六日天])", text):
         target = "一二三四五六日".find(match[2].replace("天", "日"))
         offset = target - ref.weekday()
@@ -263,13 +309,12 @@ def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bo
         return []
     tz = zone(s.preferences.timezone)
     anchor = ref or f.publishedAt or (None if has_images else s.now)
-    evidence = f.evidence
+    evidence = date_clause(f.evidence, f.originalTitle or f.title, f.kind)
     base = f.startAt if f.kind == "FIXED" else f.deadlineAt
-    explicit = _explicit_dates(evidence, (base or anchor or s.now).astimezone(tz).date().year)
-    confirmed_explicit = bool(base and base.astimezone(tz).date() in explicit)
-    relative = (
-        None if confirmed_explicit else relative_day(evidence, (anchor or s.now).astimezone(tz).date())
-    )
+    today = (anchor or s.now).astimezone(tz).date()
+    explicit = _explicit_dates(evidence, today)
+    relative = relative_day(evidence, today)
+    target = next(iter(explicit)) if len(explicit) == 1 else relative
     notices = []
     if f.kind == "FIXED":
         clock_range, length = fixed_time_evidence(evidence)
@@ -286,18 +331,24 @@ def normalize_time(f: Finding, s: Snapshot, ref: datetime | None, has_images: bo
                 f.endClock = f.endAt.astimezone(tz).strftime("%H:%M")
         f.startAt = f.endAt = f.deadlineAt = None
         return ["截图中的相对日期缺少通知发布时间，请核对具体日期。"]
-    if base and relative:
+    if target and f.localDate:
+        f.localDate = target
+    if base and target:
         actual = base.astimezone(tz).date()
-        if actual != relative:
-            shift = relative - actual
+        if actual != target:
+            shift = target - actual
             if f.kind == "FIXED":
                 f.startAt = f.startAt.astimezone(tz) + shift
                 if f.endAt:
                     f.endAt = f.endAt.astimezone(tz) + shift
             else:
                 f.deadlineAt = f.deadlineAt.astimezone(tz) + shift
-            notices.append("已按通知发布时间核对相对日期。")
+            notices.append("已按原文核对日期。" if explicit else "已按通知发布时间核对相对日期。")
     return notices
+
+
+def same_kind(a: str, b: str) -> bool:
+    return a == b or {a, b} == {"FLEXIBLE", "PROJECT"}
 
 
 def closest(f: Finding, s: Snapshot) -> tuple[Item | None, float]:
@@ -306,7 +357,7 @@ def closest(f: Finding, s: Snapshot) -> tuple[Item | None, float]:
     best = None
     best_score = 0.0
     for other in s.items:
-        if other.status not in ("PENDING", "IN_PROGRESS") or other.kind != f.kind:
+        if other.status not in ("PENDING", "IN_PROGRESS") or not same_kind(other.kind, f.kind):
             continue
         name = ratio(title, normalized(other.title)) / 100
         if name < 0.60:
@@ -354,7 +405,9 @@ def unique_target(f: Finding, s: Snapshot) -> Item | None:
     possible = [
         i
         for i in s.items
-        if normalized(i.title) == name and i.kind == f.kind and i.status in ("PENDING", "IN_PROGRESS")
+        if normalized(i.title) == name
+        and same_kind(i.kind, f.kind)
+        and i.status in ("PENDING", "IN_PROGRESS")
     ]
     if f.relatedCourse and f.kind != "COURSE":
         linked = {

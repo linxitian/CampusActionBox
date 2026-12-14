@@ -202,7 +202,13 @@ export function compensate(state:State,change:Change,action:Action):void {
   for (const i of s.items) if (createdIds.has(i.id)) {
     for (const r of i.pendingCourses ?? []) r.semesterId=null
   }
-  s.dependencies=s.dependencies.filter(d=>!next.dependencies.some(e=>equal(e,d))).concat(prev.dependencies)
+  s.dependencies=s.dependencies.filter(d=>!next.dependencies.some(e=>equal(e,d)))
+  const usable=new Set(s.steps.filter(x=>x.status!=='CANCELLED').map(x=>x.id))
+  for(const edge of prev.dependencies) {
+    requireRule(usable.has(edge.predecessorId) && usable.has(edge.successorId),
+      '关联步骤已移除，无法恢复这条前置关系')
+    if(!s.dependencies.some(e=>equal(e,edge)))s.dependencies.push(edge)
+  }
   const previousBlocks=prev.blocks.filter(b=>b.mobility!=='MOVABLE' || ms(b.startAt)>=action.at)
   const nextBlocks=next.blocks.filter(b=>!createdIds.has(b.itemId) && (b.mobility!=='MOVABLE' || ms(b.startAt)>=action.at))
   s.blocks=reverse(s.blocks,previousBlocks,nextBlocks,true)

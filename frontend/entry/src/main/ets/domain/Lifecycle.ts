@@ -144,7 +144,9 @@ export function eraseHistory(state:State,itemId:string,now:number):void {
   requireRule(activeEvent(state,itemId,null) && ['COMPLETED','ARCHIVED'].includes(item.status),'仅可删除已完成事项的记录')
   item.status='ARCHIVED'
   state.deleted[item.id]=now
+  const removed=new Set(state.schedule.steps.filter(x=>x.itemId===itemId).map(x=>x.id))
   for (const x of state.schedule.steps.filter(x=>x.itemId===itemId)) x.status='CANCELLED'
+  state.schedule.dependencies=state.schedule.dependencies.filter(e=>!removed.has(e.predecessorId) && !removed.has(e.successorId))
   for (const b of state.schedule.blocks.filter(b=>b.itemId===itemId)) b.status='CANCELLED'
   state.completions=state.completions.filter(e=>e.itemId!==itemId)
 }

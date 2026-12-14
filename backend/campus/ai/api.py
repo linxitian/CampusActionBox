@@ -337,23 +337,24 @@ async def refine_draft(request: Request):
     patch = await request.app.state.model.ask(Refinement, prompt, payload)
     # A question must not run another solver, regenerate block IDs or undo a manual slot.
     # Only the dialogue is accepted by the mobile client for this kind of response.
-    if (patch.reply or patch.questions) and not any(
+    reply = patch.reply or (patch.temporary.reply if patch.temporary else None)
+    if (reply or patch.questions) and not any(
         (
             patch.edits,
             patch.stepEdits,
             patch.additions,
             patch.batch,
             patch.allCourses,
-            patch.calendar,
+            patch.calendar and patch.calendar.model_dump(exclude_defaults=True),
             patch.publishedAt,
-            patch.temporary and patch.temporary.model_dump(exclude_defaults=True),
+            patch.temporary and patch.temporary.model_dump(exclude_defaults=True, exclude={"reply"}),
         )
     ):
         d = data.draft.model_copy(deep=True)
         d.draftRevision += 1
         d.replyOnly = True
         d.conversation = conversation.append(
-            d.conversation, data.instruction, patch.reply or patch.questions[0]
+            d.conversation, data.instruction, reply or patch.questions[0]
         )
         return result(d)
     d = refine(data.draft, data.snapshot, patch, data.instruction)

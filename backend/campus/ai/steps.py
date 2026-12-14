@@ -77,6 +77,10 @@ def _mutable(s: Snapshot, step: Step, structural: bool):
     check(step.status in ("PENDING", "IN_PROGRESS"), "已完成的步骤会保留，请选择未完成的步骤。")
     if structural:
         check(
+            step.status == "PENDING" and step.estimatedMinutes == step.remainingMinutes,
+            "已有实际进度的步骤不可删除、拆分或合并。",
+        )
+        check(
             not any(
                 b.stepId == step.id
                 and b.status in ("ACTIVE", "BLOCKED")

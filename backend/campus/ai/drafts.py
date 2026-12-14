@@ -24,9 +24,11 @@ from ..dto import (
     UpsertCourseException,
     PlanRequest,
     SessionPolicy,
+    Step,
 )
 from ..boundary import stale
 from ..scheduler.timebox import check
+from ..scheduler.ordering import topology
 from .semantics import (
     uid,
     issue,
@@ -73,6 +75,11 @@ GROUP = {
 
 def upsert(d: Draft, name: str, value, previous=None):
     cls = UPSERTS[name]
+    for op in d.operations:
+        if isinstance(op, cls) and op.value.id == value.id:
+            check(previous and op.expectedRevision == previous.revision, "同一对象的更新版本不一致。")
+            op.value = value
+            return
     d.operations.append(
         cls(op="UPSERT_" + name, value=value, expectedRevision=previous.revision if previous else None)
     )
@@ -116,7 +123,10 @@ def set_steps(d: Draft, item: Item, parts, s: Snapshot, override: int | None = N
     ]
     if saved:
         check(
-            all(o.value.status == "PENDING" for o in saved)
+            all(
+                o.value.status == "PENDING" and o.value.remainingMinutes == o.value.estimatedMinutes
+                for o in saved
+            )
             and not any(
                 b.itemId == item.id
                 and b.status in ("ACTIVE", "BLOCKED")
@@ -185,6 +195,8 @@ def course(
     term = term_for(s)
     previous = [r for r in s.courseRules if r.itemId == item.id]
     old = None if allow_append else previous[0] if len(previous) == 1 else None
+    if old:
+        old = next((r for r in values(d, "COURSE_RULE") if r.id == old.id), old)
     if existing and not old:
         d.ambiguities.append(issue(item.id, "weekday", "请选择需要更新的具体上课位置。"))
         return
@@ -286,6 +298,7 @@ def fixed(d: Draft, i: Item, f: Finding, s: Snapshot):
         None,
     )
     if previous:
+        previous = next((b for b in values(d, "BLOCK") if b.id == previous.id), previous)
         if f.startAt and not f.endAt:
             f.endAt = f.startAt + (previous.endAt - previous.startAt)
             d.notices.append(i.title + " 沿用原时长，请核对。")
@@ -320,6 +333,29 @@ def fixed(d: Draft, i: Item, f: Finding, s: Snapshot):
     upsert(d, "BLOCK", block, previous)
 
 
+def set_minutes(target: Item | Step, minutes: int, parts: list[Step] | None = None):
+    if parts:
+        done = sum(x.estimatedMinutes for x in parts if x.status == "COMPLETED")
+        allocate([x for x in parts if x.status in ("PENDING", "IN_PROGRESS")], minutes - done)
+        target.estimatedMinutes = minutes
+        target.remainingMinutes = sum(
+            x.remainingMinutes for x in parts if x.status in ("PENDING", "IN_PROGRESS")
+        )
+    else:
+        spent = max(
+            0,
+            (target.estimatedMinutes or 0)
+            - (
+                target.remainingMinutes
+                if target.remainingMinutes is not None
+                else target.estimatedMinutes or 0
+            ),
+        )
+        check(minutes > spent, "预计总时长需要大于已有进度。")
+        target.estimatedMinutes = minutes
+        target.remainingMinutes = minutes - spent
+
+
 def create_draft(found: Findings, s: Snapshot, reference: datetime | None, images: bool) -> Draft:
     d = Draft(
         id=uid(),
@@ -343,17 +379,16 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
         if f.intent in ("MOVE_CLASS", "CANCEL_CLASS"):
             f.kind = "COURSE"
         notes = normalize_time(f, s, reference, images)
+        if f.kind == "COURSE":
+            term = term_for(s)
+            if f.parity and (term or f.weeks):
+                f.weeks = weeks(f.weeks, f.parity, term.weekCount if term else 0)
+            if f.startPeriod and not f.endPeriod and f.intent == "NEW":
+                f.endPeriod = f.startPeriod
         signature = (
-            normalized(f.evidence),
-            normalized(f.title),
-            f.startAt,
-            f.endAt,
-            f.deadlineAt,
-            f.weekday,
-            f.startPeriod,
-            tuple(sorted(f.weeks or [])),
-            f.location,
-            f.relatedCourse,
+            f.model_dump_json(exclude_defaults=True, exclude={"evidence"})
+            if f.kind == "COURSE"
+            else f.model_dump_json(exclude_defaults=True)
         )
         if signature in seen:
             d.notices.append("同一条通知已忽略重复识别：" + f.title)
@@ -369,6 +404,13 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
             if not re.search("取消|撤销|作废|不用|不再|不交|无需|撤回", f.evidence):
                 d.notices.append("未找到明确取消依据，保留「" + f.title + "」。")
                 continue
+            remove(d, existing.id, s)
+            existing_rules = {r.id for r in s.courseRules if r.itemId == existing.id}
+            d.operations = [
+                o
+                for o in d.operations
+                if not isinstance(o, UpsertCourseException) or o.value.ruleId not in existing_rules
+            ]
             d.operations.append(
                 DeleteDraftObject(
                     op="DELETE_OBJECT",
@@ -377,6 +419,12 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
                     expectedRevision=existing.revision,
                 )
             )
+            continue
+        if existing and any(
+            isinstance(o, DeleteDraftObject) and o.targetType == "ITEM" and o.targetId == existing.id
+            for o in d.operations
+        ):
+            d.notices.append("「" + existing.title + "」已有取消请求，请核对后再调整。")
             continue
         if f.intent in ("MOVE_CLASS", "CANCEL_CLASS"):
             if f.intent == "CANCEL_CLASS" and not re.search(
@@ -387,6 +435,23 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
             changed_course(d, f, s, existing)
             continue
         near, score = closest(f, s)
+        if (
+            f.kind == "COURSE"
+            and f.intent == "NEW"
+            and near
+            and normalized(near.title) == normalized(f.title)
+            and term
+            and any(
+                r.itemId == near.id
+                and r.semesterId == term.id
+                and _same_rule(r, f.weekday, f.startPeriod, f.endPeriod, f.weeks or [])
+                and (not f.location or r.location == f.location)
+                and (not f.teacher or r.teacher == f.teacher)
+                for r in s.courseRules
+            )
+        ):
+            d.notices.append("已保留课表中相同的课次：" + near.title)
+            continue
         reused_draft_course = (
             next(
                 (
@@ -431,7 +496,9 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
             allow_append_course = True
             upsert(d, "ITEM", item, reused_existing_course)
         elif existing:
-            item = existing.model_copy(deep=True)
+            item = next(
+                (i for i in values(d, "ITEM") if i.id == existing.id), existing.model_copy(deep=True)
+            )
             for field in (
                 "description",
                 "location",
@@ -445,8 +512,16 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
                     setattr(item, field, getattr(f, field))
             if f.originalTitle:
                 item.title = f.title
-            if f.minutes:
-                item.estimatedMinutes = item.remainingMinutes = f.minutes
+            if f.minutes and item.kind in ("FLEXIBLE", "PROJECT"):
+                steps = [
+                    x.model_copy(deep=True)
+                    for x in s.steps
+                    if x.itemId == item.id and x.status != "CANCELLED"
+                ]
+                set_minutes(item, f.minutes, steps)
+                for x in steps:
+                    if x.status != "COMPLETED":
+                        upsert(d, "STEP", x, x)
             upsert(d, "ITEM", item, existing)
         else:
             amount = duration(f) if f.kind in ("FLEXIBLE", "PROJECT") else None
@@ -605,7 +680,24 @@ def overlay(s: Snapshot, d: Draft) -> Snapshot:
             b.status = "INVALIDATED"
     result.blocks = [b for b in result.blocks if b.source != "COURSE"]
     rules = {r.id for r in result.courseRules}
-    result.courseExceptions = [e for e in result.courseExceptions if e.ruleId in rules]
+    changed = {
+        op.value.id
+        for op in d.operations
+        if isinstance(op, UpsertCourseRule) and op.expectedRevision is not None
+    }
+    terms = {t.id: t for t in result.semesters}
+    dates = {
+        r.id: {
+            terms[r.semesterId].week1Monday + timedelta(days=(w - 1) * 7 + r.weekday - 1) for w in r.weeks
+        }
+        for r in result.courseRules
+        if r.id in changed and r.semesterId in terms
+    }
+    result.courseExceptions = [
+        e
+        for e in result.courseExceptions
+        if e.ruleId in rules and (e.ruleId not in dates or e.originalLocalDate in dates[e.ruleId])
+    ]
     steps = {v.id: v for v in result.steps}
     affected = set(d.dependencyReplaceItemIds)
     check(
@@ -1042,7 +1134,7 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
             continue
         item = original[e.index - 1]
         e = normalize_edit_time(e, item, instruction, original, s, d)
-        parts = [x for x in values(d, "STEP") if x.itemId == item.id]
+        parts = [x for x in values(d, "STEP") if x.itemId == item.id and x.status != "CANCELLED"]
         target_obj = item
         if e.step and item.kind != "COURSE":
             check(e.step <= len(parts), "未找到指定步骤。")
@@ -1127,11 +1219,7 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                     setattr(target_obj, field, getattr(e, field))
             edit_policy(target_obj.sessionPolicy, e)
             if e.minutes and item.kind in ("FLEXIBLE", "PROJECT"):
-                target_obj.estimatedMinutes = target_obj.remainingMinutes = e.minutes
-                if parts and not e.step:
-                    completed = sum(x.estimatedMinutes for x in parts if x.status == "COMPLETED")
-                    check(e.minutes > completed, "总时长应大于已完成的步骤用时。")
-                    allocate([x for x in parts if x.status != "COMPLETED"], e.minutes - completed)
+                set_minutes(target_obj, e.minutes, parts if not e.step else None)
             if not e.step or item.kind == "COURSE":
                 for field in ("location", "importance", "reminderMinutes"):
                     if field in fields and getattr(e, field) is not None:
@@ -1267,5 +1355,15 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
         and not patch.publishedAt
     ):
         d.ambiguities.append(issue(None, "instruction", "没有识别到需要修改的字段。", False))
+    # Validate even if an untimed or ambiguous proposal will skip the solver.
+    owners = {x.id: x.itemId for x in s.steps + values(d, "STEP") if x.status != "CANCELLED"}
+    for op in d.operations:
+        if isinstance(op, DeleteDraftObject) and op.targetType == "STEP":
+            owners.pop(op.targetId, None)
+    check(
+        all(owners.get(e.predecessorId) == owners.get(e.successorId) for e in d.dependencies),
+        "前置步骤不属于同一任务。",
+    )
+    topology(owners, ((e.predecessorId, e.successorId) for e in d.dependencies))
     summarize(d)
     return d

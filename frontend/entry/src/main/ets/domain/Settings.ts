@@ -4,7 +4,7 @@ import { copy } from './State'
 import { at,hm,weekday,live } from './Time'
 import { bindSemester } from './Pending'
 import { numberField } from './Editor'
-import { assertPreferences, requireRule } from './Rules'
+import { assertPreferences, requireRule, pruneCourseExceptions } from './Rules'
 import { parseHM, DAYS } from './Views'
 
 export interface RuleGroup {
@@ -50,6 +50,7 @@ export function saveTerm(state:State,t:Semester):void {
   if(index>=0) s.semesters[index]=copy(t)
   else s.semesters.push(copy(t))
   bindSemester(s,t)
+  if(index>=0)pruneCourseExceptions(s,new Set(s.courseRules.filter(r=>r.semesterId===t.id).map(r=>r.id)))
   state.options.termId=t.id
 }
 

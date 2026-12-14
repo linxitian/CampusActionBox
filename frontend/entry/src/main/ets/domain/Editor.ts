@@ -3,9 +3,9 @@ import type { State } from './State'
 import { policy, newBlock } from './State'
 import { draftItems,draftRules,draftSteps,draftBlocks,editDependencies } from './Draft'
 import { removeStep } from './Lifecycle'
-import { requireRule } from './Rules'
+import { requireRule, pruneCourseExceptions } from './Rules'
 import { bindSlot, previewTerms } from './Pending'
-import { at, hm, iso, live, occupied, ms } from './Time'
+import { at, hm, iso, live, occupied, ms, inDay } from './Time'
 import { parseTime,parseHM,localInput } from './Views'
 
 export interface Fields {
@@ -88,7 +88,7 @@ export function editData(state:State,itemId:string,child:string,newId:string,d?:
   f.max=String(session.maxMinutes)
   f.preferred=String(session.preferredMinutes)
   const hint=d?.ambiguities.find(a=>a.targetId===item.id && a.field==='endAt')?.proposedValue
-  f.start=b?localInput(ms(b.startAt),p.timezone):hint?localInput(ms(hint),p.timezone):''
+  f.start=b?localInput(ms(b.startAt),p.timezone):hint && Number.isFinite(ms(hint))?localInput(ms(hint),p.timezone):''
   f.end=b?localInput(ms(b.endAt),p.timezone):''
   const partial=item.pendingTime
   if (partial) {
@@ -146,14 +146,16 @@ function updateWork(x:Item|Step,f:Fields,zone:string):void {
 
 export function splitMinutes(steps:Step[],value:number):void {
   if (!steps.length) return
-  requireRule(value>=steps.length,'总用时不能小于步骤数')
-  const total=steps.reduce((v,x)=>v+x.estimatedMinutes,0)
-  let left=value
+  const used=steps.map(x=>Math.max(0,x.estimatedMinutes-x.remainingMinutes))
+  const target=value-used.reduce((n,v)=>n+v,0)
+  requireRule(target>=steps.length,'总用时不足以保留已完成进度和剩余步骤')
+  const total=steps.reduce((v,x)=>v+Math.max(1,x.remainingMinutes),0)
+  let left=target
   steps.forEach((step,i)=>{
-    const minutes=i===steps.length-1?left:Math.max(1,Math.min(left-steps.length+i+1,Math.round(step.estimatedMinutes*value/total)))
-    step.estimatedMinutes=minutes
-    step.remainingMinutes=minutes
-    left-=minutes
+    const n=i===steps.length-1?left:Math.max(1,Math.min(left-steps.length+i+1,Math.round(Math.max(1,step.remainingMinutes)*target/total)))
+    step.estimatedMinutes=used[i]+n
+    step.remainingMinutes=n
+    left-=n
   })
 }
 
@@ -208,7 +210,7 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
           minutes:to===null?item.pendingTime?.minutes ?? null:null,relativeDay:day?null:item.pendingTime?.relativeDay ?? null}
       } else {
         const a=parseTime(start,p.timezone)
-        const z=to!==null?at(day,to,p.timezone):end?parseTime(end,p.timezone):
+        const z=to!==null?at(from!==null && to<from?inDay(day,1):day,to,p.timezone):end?parseTime(end,p.timezone):
           a+item.pendingTime!.minutes!*60000
         requireRule(a<z && (!d || z>now),'请填写有效的起止时间')
         if (old) {old.startAt=iso(a);old.endAt=iso(z)}
@@ -234,6 +236,7 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
         if (r) Object.assign(r,rule,{revision:r.revision})
         else if (d) d.operations.push({op:'UPSERT_COURSE_RULE',value:rule,expectedRevision:null})
         else s.courseRules.push(rule)
+        if(r && !d)pruneCourseExceptions(s,new Set([r.id]))
         if(original) item.pendingCourses=item.pendingCourses?.filter(p=>p.id!==original.id)
       } else {
         requireRule(!r,'该课次已有准确时间，请核对学期、上课周次和节次')
@@ -281,7 +284,10 @@ export function deletePart(state: State,f:Fields,now:number,d?:Draft):void {
     d.dependencies=d.dependencies.filter(e=>e.predecessorId!==f.stepId && e.successorId!==f.stepId)
     const item=draftItems(d).find(i=>i.id===f.id)
     const steps=draftSteps(d,f.id)
-    if (item && steps.length) item.estimatedMinutes=item.remainingMinutes=steps.reduce((n,s)=>n+s.estimatedMinutes,0)
+    if (item && steps.length) {
+      item.estimatedMinutes=steps.reduce((n,s)=>n+s.estimatedMinutes,0)
+      item.remainingMinutes=steps.reduce((n,s)=>n+(live(s.status)?s.remainingMinutes:0),0)
+    }
   } else {
     const step=state.schedule.steps.find(x=>x.id===f.stepId)
     requireRule(step,'步骤已移除')

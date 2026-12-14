@@ -6,7 +6,6 @@ import asyncio
 import base64
 import io
 import json
-import warnings
 from typing import TypeVar
 from urllib.parse import urlsplit
 
@@ -32,24 +31,25 @@ def prepare_image(raw: bytes, mime: str) -> bytes:
     if mime not in allowed:
         raise Failure(400, "IMAGE_FORMAT", "请选择 PNG、JPEG 或 WebP 截图。")
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(raw)) as original:
-                if original.format != allowed[mime] or getattr(original, "n_frames", 1) != 1:
-                    raise Failure(400, "IMAGE_FORMAT", "图片类型与内容不符，或不是单张静态图。")
-                if original.width * original.height > 24_000_000 or max(original.size) > 12000:
-                    raise Failure(413, "IMAGE_DIMENSIONS", "图片尺寸过大，请裁剪后再试。")
-                original.load()
-                im = ImageOps.exif_transpose(original)
-                im.thumbnail((2400, 3000), Image.Resampling.LANCZOS)
-                if "A" in im.getbands():
-                    safe = Image.new("RGB", im.size, "white")
-                    safe.paste(im, mask=im.getchannel("A"))
-                else:
-                    safe = im.convert("RGB")
-                dest = io.BytesIO()
-                safe.save(dest, format="JPEG", quality=92, optimize=True, subsampling=0)
-                return dest.getvalue()
+        # Enforce our own lower limit before decoding without process-wide
+        # changes to the warning filter while other requests are running.
+        with Image.open(io.BytesIO(raw)) as original:
+            if original.format != allowed[mime] or getattr(original, "n_frames", 1) != 1:
+                raise Failure(400, "IMAGE_FORMAT", "图片类型与内容不符，或不是单张静态图。")
+            if original.width * original.height > 24_000_000 or max(original.size) > 12000:
+                raise Failure(413, "IMAGE_DIMENSIONS", "图片尺寸过大，请裁剪后再试。")
+            original.load()
+            im = ImageOps.exif_transpose(original)
+            if "A" in im.getbands() or "transparency" in im.info:
+                im = im.convert("RGBA")
+                safe = Image.new("RGB", im.size, "white")
+                safe.paste(im, mask=im.getchannel("A"))
+            else:
+                safe = im.convert("RGB")
+            safe.thumbnail((2400, 3000), Image.Resampling.LANCZOS)
+            dest = io.BytesIO()
+            safe.save(dest, format="JPEG", quality=92, optimize=True, subsampling=0)
+            return dest.getvalue()
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
         raise Failure(413, "IMAGE_DIMENSIONS", "图片尺寸过大。") from e
     except (OSError, UnidentifiedImageError, ValueError, SyntaxError) as e:
@@ -130,13 +130,10 @@ class Provider:
                             fields = [
                                 ".".join(map(str, x["loc"])) + " " + x["type"] for x in err.errors()[:6]
                             ]
-                        body["messages"].append(
-                            {
-                                "role": "user",
-                                "content": "上次格式校验失败。仅按允许的字段重新提取 JSON。"
-                                + " ".join(fields)[:400],
-                            }
+                        correction = (
+                            "上次格式校验失败。仅按允许的字段重新提取 JSON。" + " ".join(fields)[:400]
                         )
+                        body["messages"][0]["content"] = SYSTEM + "\n" + prompt + "\n" + correction
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise Failure(504, "MODEL_TIMEOUT", "识别超时，原始输入已保留。") from exc
         except httpx.HTTPError as exc:

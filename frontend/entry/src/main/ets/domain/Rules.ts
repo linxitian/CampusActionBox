@@ -21,7 +21,7 @@ export function topo(s: Snapshot): string[] {
   for (const d of s.dependencies) {
     const a = entries.get(d.predecessorId)
     const b = entries.get(d.successorId)
-    requireRule(a && b && a.itemId === b.itemId && a.id !== b.id, '前置步骤缺失或不属于同一目标')
+    requireRule(a && b && a.status!=='CANCELLED' && b.status!=='CANCELLED' && a.itemId === b.itemId && a.id !== b.id, '前置步骤缺失或不属于同一目标')
     const chain = links.get(a.id)!
     requireRule(!chain.has(b.id), '前置步骤重复')
     chain.add(b.id)
@@ -71,6 +71,17 @@ function checkWork(i: Item | Step): void {
   if (i.deadlineAt !== null) requireRule(Number.isFinite(ms(i.deadlineAt)), '截止时间无效')
   if (i.earliestStartAt) requireRule(Number.isFinite(ms(i.earliestStartAt)), '最早开始时间无效')
   for (const w of i.executionWindows ?? []) requireRule(ms(w.endAt) > ms(w.startAt), '请核对可执行时间范围')
+}
+
+// Drop only overrides whose original occurrence no longer exists on this rule.
+// The original rows remain in the transaction delta for a later undo.
+export function pruneCourseExceptions(s:Snapshot,changed:Set<string>):void {
+  s.courseExceptions=s.courseExceptions.filter(e=>{
+    if(!changed.has(e.ruleId))return true
+    const rule=s.courseRules.find(r=>r.id===e.ruleId)
+    const term=s.semesters.find(t=>t.id===rule?.semesterId)
+    return !!rule && !!term && rule.weeks.some(w=>courseDay(rule,term,w)===e.originalLocalDate)
+  })
 }
 
 export function assertDomain(s: Snapshot): void {

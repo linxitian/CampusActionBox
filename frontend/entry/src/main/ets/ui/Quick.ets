@@ -154,6 +154,9 @@ export struct Quick {
           }
           this.timeField(true)
           this.timeField(false)
+          if(this.form.assign && this.item?.pendingTime && !this.item?.estimatedMinutes && !this.steps.length) {
+            Text('将按所选时段设置预计用时').fontSize(13).fontColor(INK).width('100%')
+          }
           Text('时长 '+this.lengthLabel).fontSize(14).fontColor(SUB).width('100%')
           if (!this.form.assign) {
             EntryField({label:'地点',hint:'选填',value:this.form.location,

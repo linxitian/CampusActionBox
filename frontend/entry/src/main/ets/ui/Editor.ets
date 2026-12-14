@@ -1,7 +1,7 @@
 import { Model, Route, action, uuid } from '../app/Model'
 import { ImportFlow } from '../app/ImportFlow'
 import { State } from '../domain/State'
-import { Draft, Step, Item, Semester } from '../domain/Contracts'
+import { Draft, Step, Item, Semester, CourseException } from '../domain/Contracts'
 import { previewTerms } from '../domain/Pending'
 import { draftSteps, draftItems } from '../domain/Draft'
 import { Fields, blankFields, editData, setField, saveFields, deletePart } from '../domain/Editor'
@@ -16,6 +16,7 @@ export struct Editor {
   @Local extra:boolean=false
   @Local error:string=''
   @Local pending:boolean=false
+  @Local resetOverrides:string[]=[]
   @Local base:number=-1
   @Local draftVersion:number=-1
   @Computed
@@ -70,7 +71,10 @@ export struct Editor {
         a.affected=[this.f.id]
         saved=await this.vm.commit(a,(state:State)=>{
           if (remove) deletePart(state,this.f,now)
-          else saveFields(state,this.f,id,now)
+          else {
+            saveFields(state,this.f,id,now)
+            state.schedule.courseExceptions=state.schedule.courseExceptions.filter(e=>!this.resetOverrides.includes(e.id))
+          }
         })
         if (!saved) this.error=this.vm.toast || '内容没有变化'
       }
@@ -202,6 +206,22 @@ export struct Editor {
           }.padding(16).width('100%').backgroundColor(CARD).borderRadius(18)
           if (this.f.kind==='COURSE') {
             this.courseFields()
+            if(!this.flow && this.vm.schedule.courseExceptions.some(e=>e.ruleId===this.f.ruleId)) {
+              Column({space:8}) {
+                Text('调课与停课').fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold).width('100%')
+                Text('保存时会移除不再属于此周期的变更。').fontSize(13).fontColor(SUB).width('100%')
+                ForEach(this.vm.schedule.courseExceptions.filter(e=>e.ruleId===this.f.ruleId),(e:CourseException)=>{
+                  Row({space:8}) {
+                    Text(e.originalLocalDate+(e.action==='MOVE'?' 调课':' 停课')).fontSize(14).fontColor(TEXT).layoutWeight(1)
+                    Button(this.resetOverrides.includes(e.id)?'保留变更':'恢复原课次').height(48).fontSize(14)
+                      .fontColor(INK).backgroundColor(TINT).onClick(()=>{
+                        this.resetOverrides=this.resetOverrides.includes(e.id)?this.resetOverrides.filter(id=>id!==e.id):
+                          this.resetOverrides.concat([e.id])
+                      })
+                  }.width('100%')
+                },(e:CourseException)=>e.id+'-'+e.revision)
+              }.width('100%').padding(16).borderRadius(18).backgroundColor(CARD)
+            }
           } else if (this.f.kind!=='FIXED') {
             this.workFields()
           }

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from ..dto import Block, Draft, Item, PendingTime, Snapshot, UpsertBlock, UpsertItem
 from ..scheduler.timebox import check, exact, local, zone
-from .semantics import _explicit_dates, relative_day, uid, fixed_time_evidence
+from .semantics import _explicit_dates, relative_day, uid, fixed_time_evidence, date_clause
 from .shapes import Edit, Finding
 
 _RELATIVE = re.compile(
@@ -30,14 +30,15 @@ def facts(f: Finding, s: Snapshot, ref: datetime | None, images: bool) -> Pendin
     tz = zone(s.preferences.timezone)
     anchor = ref or f.publishedAt or (None if images else s.now)
     day = (anchor or s.now).astimezone(tz).date()
-    dates = _explicit_dates(f.evidence, day.year)
-    rel = _RELATIVE.search(f.evidence)
+    evidence = date_clause(f.evidence, f.originalTitle or f.title, f.kind)
+    dates = _explicit_dates(evidence, day)
+    rel = _RELATIVE.search(evidence)
     unresolved = not anchor and rel and not dates
     date_value = f.startAt.astimezone(tz).date() if f.startAt else f.localDate
     if unresolved:
         date_value = None
     elif not date_value:
-        date_value = next(iter(dates)) if len(dates) == 1 else relative_day(f.evidence, day)
+        date_value = next(iter(dates)) if len(dates) == 1 else relative_day(evidence, day)
     return PendingTime(
         localDate=date_value,
         relativeDay=rel[0] if unresolved else None,
@@ -56,7 +57,11 @@ def _old_hint(d: Draft, item: Item, s: Snapshot) -> PendingTime:
         ),
         None,
     )
-    when = datetime.fromisoformat(raw).astimezone(zone(s.preferences.timezone)) if raw else None
+    try:
+        source = datetime.fromisoformat(raw) if raw else None
+        when = source.astimezone(zone(s.preferences.timezone)) if source and source.tzinfo else None
+    except (ValueError, OverflowError):
+        when = None
     return PendingTime(
         localDate=when.date() if when else None,
         startMinute=when.hour * 60 + when.minute if when else None,
@@ -116,7 +121,8 @@ def resolve_time(
     if e and e.endAt:
         end = e.endAt
     elif hint.endMinute is not None:
-        end = exact(local(hint.localDate, hint.endMinute, tz), tz)
+        end_day = hint.localDate + timedelta(days=int(hint.endMinute < hint.startMinute))
+        end = exact(local(end_day, hint.endMinute, tz), tz)
     elif hint.minutes:
         end = start + timedelta(minutes=hint.minutes)
     else:
@@ -242,10 +248,17 @@ def normalize_edit_time(
         deadlines = [c for c in clauses if re.search("截止|之前|提交|交表", c)]
         if len(deadlines) == 1:
             proof = deadlines[0]
+    proof = date_clause(proof, item.title, item.kind)
     days = {relative_day(m[0], today) for m in _RELATIVE.finditer(proof)}
     days.discard(None)
-    dates = _explicit_dates(proof, today.year)
-    day = next(iter(days)) if len(days) == 1 and not dates else None
+    dates = _explicit_dates(proof, today)
+    day = (
+        next(iter(dates))
+        if len(dates) == 1
+        else next(iter(days))
+        if len(days) == 1 and not dates
+        else None
+    )
     updated = e.model_copy(deep=True)
     if day:
         if e.localDate:

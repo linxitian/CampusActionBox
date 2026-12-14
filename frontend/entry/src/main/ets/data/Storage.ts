@@ -98,9 +98,11 @@ export async function loadState(db: Connection, now: number): Promise<State> {
     status:str(r.status), deadlineAt:date(r.deadline_at), sessionPolicy:session(r), revision:Number(r.revision),
     earliestStartAt:date(r.earliest_start_at), executionWindows:JSON.parse(str(r.execution_windows_json))
   }))
+  // Legacy undo/history operations could leave links to inactive steps.
+  const cancelled=new Set(s.steps.filter(x=>x.status==='CANCELLED').map(x=>x.id))
   s.dependencies = (await db.rows('SELECT * FROM step_dependencies ORDER BY rowid')).map(r => ({
     predecessorId:str(r.predecessor_id),successorId:str(r.successor_id)
-  }))
+  })).filter(d=>!cancelled.has(d.predecessorId) && !cancelled.has(d.successorId))
   const weeks = await db.rows('SELECT * FROM course_rule_weeks ORDER BY week_no')
   s.courseRules = (await db.rows('SELECT * FROM course_rules ORDER BY rowid')).map((r): CourseRule => ({
     id:str(r.id),itemId:str(r.item_id),semesterId:str(r.semester_id),weekday:Number(r.weekday),

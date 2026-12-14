@@ -41,11 +41,16 @@ function acceptedEvents(data:Backup,now:number):void {
   const parents=new Map(s.items.map(i=>[i.id,i]))
   const steps=new Map(s.steps.map(x=>[x.id,x]))
   const ids=new Set<string>(), ops=new Set<string>(), seen=new Set<string>()
+  const usage=new Map<string,boolean>()
   for (const event of data.completions) {
     const parent=parents.get(event.itemId)
     const step=event.stepId ? steps.get(event.stepId):null
     const key=event.stepId?'step:'+event.stepId:'item:'+event.itemId
-    requireRule(parent && parent.kind!=='COURSE' && event.completedAt<=now &&
+    if(event.actualMinutes!==null) {
+      requireRule(!usage.has(event.itemId) || usage.get(event.itemId)===!!event.stepId,'总用时与分步用时不能同时计入')
+      usage.set(event.itemId,!!event.stepId)
+    }
+    requireRule(parent && parent.kind!=='COURSE' && event.completedAt<=Math.min(ms(data.exportedAt),now+300000) &&
       (event.stepId ? step?.itemId===parent.id && step.status==='COMPLETED' :
         ['COMPLETED','ARCHIVED'].includes(parent.status)),'完成记录与事项状态不一致')
     requireRule(!event.originalEndAt || (parent.kind==='FIXED' && Number.isFinite(new Date(event.originalEndAt).getTime()) &&
@@ -87,7 +92,7 @@ export function unpack(raw:string,now:number,zone=deviceZone()):State {
   const byId=new Map(s.items.map(i=>[i.id,i]))
   for(const v of data.deleted) {
     const prior=byId.get(v.id)
-    requireRule(prior && !live(prior.status) && v.deletedAt<=now && !out.deleted[v.id],'已删除标记不匹配')
+    requireRule(prior && !live(prior.status) && v.deletedAt<=Math.min(ms(data.exportedAt),now+300000) && !out.deleted[v.id],'已删除标记不匹配')
     out.deleted[v.id]=v.deletedAt
   }
   const locks=s.blocks.filter(b=>occupied(b) && b.mobility==='LOCKED' && ms(b.endAt)>now)

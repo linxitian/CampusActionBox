@@ -121,7 +121,7 @@ class RulePatch(Strict):
     days: list[Weekday] = Field(default_factory=list)
     localDate: date | None = None
     start: int = Field(ge=0, lt=1440)
-    end: int = Field(gt=0, le=1440)
+    end: int = Field(ge=0, le=1440)
     kind: Literal["AVAILABLE", "PROTECTED", "PREFERRED"]
     reason: str = ""
     operation: Literal["ADD", "REPLACE", "REMOVE"] = "ADD"

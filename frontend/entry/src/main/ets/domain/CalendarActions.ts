@@ -4,7 +4,7 @@ import { newBlock,newItem } from './State'
 import { calendar, occupied, ms, iso, live, MINUTE, dateKey, minuteOf } from './Time'
 import { requireRule } from './Rules'
 import { cancel,findItem } from './Lifecycle'
-import { remaining } from './Availability'
+import { remaining,executionMinutes } from './Availability'
 import { localInput,parseTime } from './Views'
 import { numberField } from './Editor'
 
@@ -45,8 +45,8 @@ export function availableAssignments(state:State,now:number):Item[] {
   const s=state.schedule
   return s.items.filter(i=>{
     if(!live(i.status) || !['FLEXIBLE','PROJECT'].includes(i.kind))return false
-    const minutes=s.blocks.filter(b=>b.itemId===i.id && b.status==='ACTIVE' && ms(b.endAt)>now)
-      .reduce((n,b)=>n+(ms(b.endAt)-Math.max(ms(b.startAt),now))/MINUTE,0)
+    const minutes=executionMinutes(s,i.id,now)
+    if(i.pendingTime && !remaining(i) && !minutes)return true
     return remaining(i)>minutes
   })
 }
@@ -112,7 +112,12 @@ export function quickSave(state:State,cmd:Action,form:QuickValues,origin:number,
     requireRule(a>=cmd.at,'请使用未来的空档')
     const children=s.steps.filter(t=>t.itemId===item.id && live(t.status))
     requireRule(!children.length || children.some(t=>t.id===step),'请选择需要安排的步骤')
-    if(form.assign)delete item.pendingTime
+    if(form.assign) {
+      if(item.pendingTime && !remaining(item) && !children.length) {
+        item.estimatedMinutes=item.remainingMinutes=(z-a)/MINUTE
+      }
+      delete item.pendingTime
+    }
     cmd.type=existing?'MOVE':'PLACE'
     cmd.affected=[item.id]
   } else {

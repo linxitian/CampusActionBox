@@ -8,7 +8,7 @@ import { equal } from './Changes'
 import { remember, threadKey } from './Dialogue'
 import { applyCalendar } from './Pending'
 import { cancel, removeStep } from './Lifecycle'
-import { requireRule, assertDomain } from './Rules'
+import { requireRule, assertDomain, pruneCourseExceptions } from './Rules'
 import { applyPlan, validatePlan } from './Planner'
 import { ms, iso, live, occupied } from './Time'
 
@@ -156,6 +156,9 @@ export function overlay(state:State,draft:Draft,now:number):State {
   requireRule(draft.dependencies.every(e=>parents.has(stepMap.get(e.predecessorId) ?? '') &&
     stepMap.get(e.predecessorId)===stepMap.get(e.successorId)),'依赖关系超出此次修改范围')
   s.dependencies=s.dependencies.filter(e=>!parents.has(stepMap.get(e.predecessorId) ?? '')).concat(copy(draft.dependencies))
+  const changed=new Set(draft.operations.filter(o=>o.op==='UPSERT_COURSE_RULE' && o.expectedRevision!==null)
+    .map(o=>(o as UpsertCourseRule).value.id))
+  if(changed.size)pruneCourseExceptions(s,changed)
   assertDomain(s)
   return result
 }
