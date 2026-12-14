@@ -699,7 +699,10 @@ def test_explicit_extension_past_default_9pm_cutoff_overrides_availability_and_w
     assert via_window.temporaryPreferences is not None
     sol_a = solve(initial_request(s, via_window, "after-window-extend"))
     assert sol_a.unscheduled == []
-    assert any(o.block.endAt.astimezone(tz).hour >= 21 for o in sol_a.operations)
+    # Merging step2 removes the extra mid-step break, so it starts in unlocked 18:00–19:00 and finishes cleanly in one block.
+    assert any(o.block.startAt.astimezone(tz).hour == 18 for o in sol_a.operations)
+    step2_a = [x for x in values(via_window, "STEP") if x.title == "到图书馆学习"][0]
+    assert len([o for o in sol_a.operations if o.block.stepId == step2_a.id]) == 1
 
     # Case B: model emits only single-date temporary AVAILABLE rule (21:00-23:00) without touching edits.
     via_temp = patch(
@@ -725,6 +728,8 @@ def test_explicit_extension_past_default_9pm_cutoff_overrides_availability_and_w
     sol_b = solve(initial_request(s, via_temp, "after-temp-extend"))
     assert sol_b.unscheduled == []
     assert any(o.block.endAt.astimezone(tz).hour >= 21 for o in sol_b.operations)
+    step2_b = [x for x in values(via_temp, "STEP") if x.title == "到图书馆学习"][0]
+    assert len([o for o in sol_b.operations if o.block.stepId == step2_b.id]) == 1
 
     # Other days remain untouched: a weekly PROTECTED dinner on Dec 3 is still respected.
     dec3_item = preview(
@@ -750,3 +755,60 @@ def test_explicit_extension_past_default_9pm_cutoff_overrides_availability_and_w
         )
         for o in sol3.operations
     )
+
+
+def test_refine_unsplittable_propagates_and_raises_session_cap(plan):
+    from campus.dto import Interval
+
+    s = empty(plan)
+    s.horizonEnd = datetime.fromisoformat("2026-12-07T09:00:00+08:00")
+    s.preferences.breakMinutes = 10
+    s.preferences.rules = [
+        AvailabilityRule(
+            weekday=day, localDate=None, startMinute=540, endMinute=1380, kind="AVAILABLE", weight=100, reason=""
+        )
+        for day in range(1, 8)
+    ]
+    d = preview(
+        s,
+        [
+            Finding(
+                kind="PROJECT",
+                title="去图书馆学习",
+                evidence="12月2日晚上去图书馆学习",
+                executionWindows=[
+                    Interval(
+                        startAt=datetime.fromisoformat("2026-12-02T19:00:00+08:00"),
+                        endAt=datetime.fromisoformat("2026-12-02T23:00:00+08:00"),
+                    )
+                ],
+                steps=[
+                    Part(title="确定学习内容与资料", estimate=Three(o=10, m=13, p=16), minutes=13),
+                    Part(title="到图书馆学习", estimate=Three(o=120, m=149, p=180), minutes=149, after=[1]),
+                ],
+                autoPlan=True,
+            )
+        ],
+    )
+    # Item-level splittable=False propagates to steps and raises maxMinutes to fit 149m in one block.
+    merged_item = patch(d, s, {"edits": [{"index": 1, "splittable": False}]}, "内容相同的合并到一起不要分段")
+    step2 = [x for x in values(merged_item, "STEP") if x.title == "到图书馆学习"][0]
+    assert step2.sessionPolicy.splittable is False
+    assert step2.sessionPolicy.maxMinutes == 149
+    sol = solve(initial_request(s, merged_item, "merge-item"))
+    assert sol.unscheduled == []
+    assert len([o for o in sol.operations if o.block.stepId == step2.id]) == 1
+
+    # Step-level stepEdits UPDATE with splittable=False also raises maxMinutes automatically.
+    merged_step = patch(
+        d,
+        s,
+        {"stepEdits": [{"index": 1, "step": 2, "action": "UPDATE", "splittable": False}]},
+        "第二步不要分段",
+    )
+    step2_b = [x for x in values(merged_step, "STEP") if x.title == "到图书馆学习"][0]
+    assert step2_b.sessionPolicy.splittable is False
+    assert step2_b.sessionPolicy.maxMinutes == 149
+    sol_b = solve(initial_request(s, merged_step, "merge-step"))
+    assert sol_b.unscheduled == []
+    assert len([o for o in sol_b.operations if o.block.stepId == step2_b.id]) == 1

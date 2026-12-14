@@ -5,11 +5,33 @@ from __future__ import annotations
 from uuid import NAMESPACE_URL, uuid5
 
 from ..boundary import stale
-from ..dto import Block, CreateBlock, MoveBlock, RemoveBlock, PlanResult, Unscheduled
+from ..dto import Block, CreateBlock, MoveBlock, RemoveBlock, PlanResult, SessionPolicy, Unscheduled
 from .problem import Problem, Key, Unit
 from .timebox import Span, check, exact, lower, upper
 
 Placement = dict[Key, list[Span]]
+
+
+def effective_max(policy: SessionPolicy, gap: int) -> int:
+    """When breakMinutes == 0 on a splittable unit, zero-gap splits create no rest break."""
+    return 1440 if policy.splittable and gap == 0 else policy.maxMinutes
+
+
+def coalesce_spans(u: Unit, spans: list[Span], gap: int) -> list[Span]:
+    """Merge touching same-window spans of the same mutable splittable unit when gap == 0."""
+    if not spans or gap != 0 or not u.policy.splittable:
+        return sorted(spans)
+    cap = effective_max(u.policy, gap)
+    ordered = sorted(spans)
+    merged: list[Span] = []
+    for a, b in ordered:
+        if merged and merged[-1][1] == a:
+            pa, _ = merged[-1]
+            if b - pa <= cap and any(left <= pa and b <= right for left, right, _ in u.windows):
+                merged[-1] = (pa, b)
+                continue
+        merged.append((a, b))
+    return merged
 
 
 def total(spans: list[Span]) -> int:
@@ -56,7 +78,8 @@ def validate_slots(p: Problem, slots: Placement):
         for index, (a, b) in enumerate(ordered):
             check(p.start <= a < b <= p.end, "计划使用了已过去或范围外的时间。")
             check(
-                (u.due is None or b <= u.due) and b - a <= u.policy.maxMinutes, "计划超过截止或单次上限。"
+                (u.due is None or b <= u.due) and b - a <= effective_max(u.policy, p.gap),
+                "计划超过截止或单次上限。",
             )
             if b - a < u.policy.minMinutes:
                 check(

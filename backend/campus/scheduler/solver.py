@@ -12,7 +12,15 @@ from ..dto import PlanRequest
 from ..boundary import Failure
 from .problem import Key, Problem, PREFERENCE_MINUTES
 from .timebox import lower
-from .validate import Placement, make_result, validate_slots, total, unpack
+from .validate import (
+    Placement,
+    coalesce_spans,
+    effective_max,
+    make_result,
+    validate_slots,
+    total,
+    unpack,
+)
 from .greedy import greedy
 
 
@@ -32,8 +40,19 @@ def _count(u) -> int:
     return math.ceil(u.need / u.policy.minMinutes)
 
 
+def _base_old(p: Problem, u) -> list[tuple[int, int]]:
+    return coalesce_spans(u, [(lower(b.startAt), lower(b.endAt)) for b in u.old], p.gap)
+
+
+def _coalesce_all(p: Problem, slots: Placement) -> Placement:
+    return {
+        k: coalesce_spans(p.units[k], spans, p.gap) if k in p.units else sorted(spans)
+        for k, spans in slots.items()
+    }
+
+
 def _quality(p: Problem, slots: Placement) -> tuple[int, ...]:
-    complete = placed = changes = comfort = 0
+    complete = placed = displaced = shift = comfort = 0
     for k, u in p.units.items():
         if not u.mutable:
             continue
@@ -42,8 +61,16 @@ def _quality(p: Problem, slots: Placement) -> tuple[int, ...]:
         if minutes == u.need and u.remaining:
             complete += 1 + u.score
         placed += minutes * (1 + u.score)
-        old = [(lower(b.startAt), lower(b.endAt)) for b in u.old]
-        changes += max(len(old), len(times)) - len(set(times) & set(old))
+        old = _base_old(p, u)
+        for pos, (oa, ob) in enumerate(old):
+            if pos < len(times):
+                a, b = times[pos]
+                if not (a <= oa and b >= ob):
+                    displaced += 1
+                shift += 2 * abs(a - oa) + abs(b - ob)
+            else:
+                displaced += 1
+        displaced += max(0, len(times) - len(old))
         for a, b in times:
             comfort += (
                 3600 + 2 * abs(u.policy.preferredMinutes - (b - a)) + (a - p.start) + 15 * int(a % 5 != 0)
@@ -53,12 +80,12 @@ def _quality(p: Problem, slots: Placement) -> tuple[int, ...]:
             for d in p.days:
                 if d.start <= a < d.end:
                     comfort -= PREFERENCE_MINUTES * max(
-                        (w for l, r, w in d.preferred if l <= a and b <= r), default=0
+                        (w for left, right, w in d.preferred if left <= a and b <= right), default=0
                     )
                     break
     if p.s.preferences.preserveExistingPlans:
-        return complete, placed, -changes, -comfort
-    return complete, placed, -comfort, -changes
+        return complete, placed, -displaced, -shift, -comfort
+    return complete, placed, -comfort, -displaced, -shift
 
 
 def _hint(model, sessions, slots, p):
@@ -103,14 +130,17 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
     changes = []
     comfort = []
     span = p.end - p.start
+    change_weight = 3 * span * max(1, sum(counts.values())) + 1
     for key, u in p.units.items():
         n = counts[key]
         policy = u.policy
+        cap = min(effective_max(policy, p.gap), u.need)
+        prior_spans = _base_old(p, u)
         for pos in range(n):
             on = model.new_bool_var("")
             a = model.new_int_var(0, span, "")
             b = model.new_int_var(0, span, "")
-            length = model.new_int_var(0, min(policy.maxMinutes, u.need), "")
+            length = model.new_int_var(0, cap, "")
             model.add(b == a + length)
             model.add(length >= 1).only_enforce_if(on)
             model.add(a == 0).only_enforce_if(~on)
@@ -138,7 +168,7 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
             for j, choices in flags.items():
                 use = model.new_bool_var("")
                 model.add(use == sum(choices))
-                work = model.new_int_var(0, min(policy.maxMinutes, u.need), "")
+                work = model.new_int_var(0, cap, "")
                 model.add(work == length).only_enforce_if(use)
                 model.add(work == 0).only_enforce_if(~use)
                 budget[j].append(work)
@@ -153,18 +183,19 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
                 # At most one matching reward per session: minimization picks the maximum.
                 if len(rewards) > 1:
                     model.add_at_most_one(rewards)
-            if pos < len(u.old):
-                old = u.old[pos]
+            if pos < len(prior_spans):
+                oa, ob = prior_spans[pos]
                 da = model.new_int_var(0, span, "")
                 dz = model.new_int_var(0, span, "")
-                model.add_abs_equality(da, a - (lower(old.startAt) - p.start) * on)
-                model.add_abs_equality(dz, b - (lower(old.endAt) - p.start) * on)
-                changed = model.new_bool_var("")
-                model.add(da + dz == 0).only_enforce_if(~changed)
-                model.add(on == 1).only_enforce_if(~changed)
-                changes.extend([changed * (2 * span * max(1, sum(counts.values())) + 1), da, dz])
+                model.add_abs_equality(da, a - (oa - p.start) * on)
+                model.add_abs_equality(dz, b - (ob - p.start) * on)
+                displaced = model.new_bool_var("")
+                model.add(on == 1).only_enforce_if(~displaced)
+                model.add(a <= oa - p.start).only_enforce_if(~displaced)
+                model.add(b >= ob - p.start).only_enforce_if(~displaced)
+                changes.extend([displaced * change_weight, 2 * da, dz])
             else:
-                changes.append(on * (2 * span * max(1, sum(counts.values())) + 1))
+                changes.append(on * change_weight)
             mismatch = model.new_int_var(0, 1440, "")
             model.add_abs_equality(mismatch, length - policy.preferredMinutes * on)
             offset = model.new_int_var(0, 4, "")
@@ -276,12 +307,9 @@ def solve_problem(p: Problem, seconds: float | None = None, *, force_fallback: b
         _hint(model, sessions, best, p)
     if best is None:
         return seed
+    best = _coalesce_all(p, best)
     if status == "FEASIBLE":
-        old = {
-            k: [(lower(b.startAt), lower(b.endAt)) for b in u.old]
-            for k, u in p.units.items()
-            if u.mutable and u.old
-        }
+        old = {k: _base_old(p, u) for k, u in p.units.items() if u.mutable and u.old}
         try:
             validate_slots(p, old)
             if _quality(p, old) > _quality(p, best):

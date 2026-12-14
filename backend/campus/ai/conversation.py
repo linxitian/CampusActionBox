@@ -58,6 +58,7 @@ def details(d: Draft, s: Snapshot) -> dict:
         dailyMinutes=pref.maxDailyTaskMinutes,
         breakMinutes=pref.breakMinutes,
         sessionMinutes=pref.preferredSessionMinutes,
+        maxSessionMinutes=pref.maxSessionMinutes or 120,
         preserveExistingPlans=pref.preserveExistingPlans,
     )
     grouped: dict[tuple[str, int, int], list[int]] = {}

@@ -71,6 +71,8 @@ def _edit(step: Step, change: StepEdit):
         policy.maxMinutes = change.maxSession
         policy.preferredMinutes = min(policy.preferredMinutes, change.maxSession)
         policy.minMinutes = min(policy.minMinutes, policy.preferredMinutes)
+    elif change.splittable is False and step.remainingMinutes > step.sessionPolicy.maxMinutes:
+        step.sessionPolicy.maxMinutes = min(1440, step.remainingMinutes)
 
 
 def _mutable(s: Snapshot, step: Step, structural: bool):

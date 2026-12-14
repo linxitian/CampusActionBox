@@ -1200,13 +1200,95 @@ def _refine_extra(d: Draft, s: Snapshot, kind: str, entry, e: Edit, instruction:
         d.ambiguities = [a for a in d.ambiguities if a is not entry]
 
 
-def edit_policy(p: SessionPolicy, e: Edit):
+def edit_policy(p: SessionPolicy, e: Edit, remaining: int | None = None):
     if e.splittable is not None:
         p.splittable = e.splittable
     if e.maxSession is not None:
         p.maxMinutes = e.maxSession
         p.preferredMinutes = min(p.preferredMinutes, p.maxMinutes)
         p.minMinutes = min(p.minMinutes, p.preferredMinutes)
+    elif e.splittable is False and remaining and remaining > p.maxMinutes:
+        p.maxMinutes = min(1440, remaining)
+
+
+def _preview_blocks(previous: Draft, s: Snapshot) -> list[Block]:
+    current = {b.id: b for b in s.blocks if b.status in ("ACTIVE", "BLOCKED") and b.endAt > s.now}
+    if previous.plan:
+        for o in previous.plan.operations:
+            if o.op == "CREATE_BLOCK":
+                current[o.block.id] = o.block
+            elif o.op == "REMOVE_BLOCK":
+                current.pop(o.blockId, None)
+            elif o.blockId in current:
+                current[o.blockId] = current[o.blockId].model_copy(
+                    update={"startAt": o.startAt, "endAt": o.endAt}
+                )
+    return list(current.values())
+
+
+def _extend_session_caps(
+    d: Draft,
+    s: Snapshot,
+    previous: Draft,
+    added_rules: list[AvailabilityRule],
+    instruction: str,
+    explicit_max: set[tuple[str, str | None]],
+) -> None:
+    """When the user asks to extend continuously or merge segments, relax maxMinutes on matching units."""
+    want_merge = bool(re.search(r"合并|连成|连在一起|不分段|不要分段", instruction))
+    want_extend = want_merge or bool(re.search(r"延长|顺延|接续|接着", instruction))
+    if not want_extend:
+        return
+    tz = zone(s.preferences.timezone)
+    pref = d.temporaryPreferences or s.preferences
+    daily_cap = min(1440, pref.maxDailyTaskMinutes)
+    unlocked_ranges = [
+        (r.localDate, r.startMinute, r.endMinute)
+        for r in added_rules
+        if r.localDate is not None and r.kind == "AVAILABLE"
+    ]
+    if not want_merge and not unlocked_ranges:
+        return
+    blocks = _preview_blocks(previous, s)
+    unscheduled_keys = (
+        {(u.itemId, u.stepId) for u in previous.plan.unscheduled} if previous.plan else set()
+    )
+    by_unit: dict[tuple[str, str | None], list[Block]] = {}
+    for b in blocks:
+        by_unit.setdefault((b.itemId, b.stepId), []).append(b)
+    for item in values(d, "ITEM"):
+        if item.kind not in ("FLEXIBLE", "PROJECT"):
+            continue
+        parts = [x for x in values(d, "STEP") if x.itemId == item.id and x.status != "CANCELLED"]
+        targets: list[tuple[str | None, Item | Step]] = (
+            [(x.id, x) for x in parts if x.status in ("PENDING", "IN_PROGRESS")]
+            if parts
+            else [(None, item)]
+        )
+        for step_id, obj in targets:
+            key = (item.id, step_id)
+            if key in explicit_max:
+                continue
+            need = obj.remainingMinutes if obj.remainingMinutes is not None else obj.estimatedMinutes or 0
+            if need <= obj.sessionPolicy.maxMinutes or need > daily_cap:
+                continue
+            unit_blocks = by_unit.get(key, [])
+            touches_unlocked = False
+            same_day_counts: dict = {}
+            for b in unit_blocks:
+                end_local = b.endAt.astimezone(tz)
+                end_min = end_local.hour * 60 + end_local.minute
+                if any(
+                    day == end_local.date() and start_m <= end_min < end_m
+                    for day, start_m, end_m in unlocked_ranges
+                ):
+                    touches_unlocked = True
+                start_day = b.startAt.astimezone(tz).date()
+                same_day_counts[start_day] = same_day_counts.get(start_day, 0) + 1
+            if touches_unlocked or (
+                want_merge and (any(c >= 2 for c in same_day_counts.values()) or key in unscheduled_keys)
+            ):
+                obj.sessionPolicy.maxMinutes = need
 
 
 def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) -> Draft:
@@ -1235,6 +1317,7 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
         d.ambiguities.extend(m for m in messages if m.blocking or not patch.edits)
     unlocked_windows: list[Interval] = []
     edited_window_ids: set[str] = set()
+    explicit_max: set[tuple[str, str | None]] = set()
     edits = list(patch.edits)
     if patch.batch:
         group = patch.batch
@@ -1393,9 +1476,15 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                         edited_window_ids.add(item.id)
                         value = _merge_intervals(value)
                     setattr(target_obj, field, value)
-            edit_policy(target_obj.sessionPolicy, e)
             if e.minutes and item.kind in ("FLEXIBLE", "PROJECT"):
                 set_minutes(target_obj, e.minutes, parts if not e.step else None)
+            edit_policy(
+                target_obj.sessionPolicy,
+                e,
+                target_obj.remainingMinutes if e.step or not parts else None,
+            )
+            if e.maxSession is not None:
+                explicit_max.add((item.id, target_obj.id if e.step and item.kind != "COURSE" else None))
             if not e.step or item.kind == "COURSE":
                 for field in ("location", "importance", "reminderMinutes"):
                     if field in fields and getattr(e, field) is not None:
@@ -1408,10 +1497,12 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                     check(re.search(r"步骤|拆分|分解|拆解|子任务", instruction), "修改步骤需要明确要求。")
                     set_steps(d, item, e.replaceSteps, s, e.minutes)
                     parts = [x for x in values(d, "STEP") if x.itemId == item.id]
-                if e.maxSession:
+                if e.maxSession is not None or e.splittable is not None:
                     for part in parts:
                         if part.status != "COMPLETED":
-                            edit_policy(part.sessionPolicy, e)
+                            edit_policy(part.sessionPolicy, e, part.remainingMinutes)
+                            if e.maxSession is not None:
+                                explicit_max.add((item.id, part.id))
                 if item.kind == "COURSE":
                     rules = sessions(d, item)
                     if not rules and any(
@@ -1559,6 +1650,11 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
             )
         apply_step_edits(d, s, original, patch.stepEdits)
         for se in patch.stepEdits:
+            if se.maxSession is not None and 1 <= se.index <= len(original) and se.step:
+                parent = original[se.index - 1]
+                cur_parts = [x for x in values(d, "STEP") if x.itemId == parent.id]
+                if se.step <= len(cur_parts):
+                    explicit_max.add((parent.id, cur_parts[se.step - 1].id))
             if not se.executionWindows:
                 continue
             merged_step = _merge_intervals(se.executionWindows)
@@ -1590,6 +1686,10 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
     reconcile_courses(d, s)
     _unlock_explicit_windows(d, s, unlocked_windows)
     _sync_temp_available_to_windows(d, s, added_temp_rules, edited_window_ids)
+    prior_rules = (previous.temporaryPreferences or s.preferences).rules
+    current_rules = (d.temporaryPreferences or s.preferences).rules
+    unlocked_rules = [r for r in current_rules if r not in prior_rules]
+    _extend_session_caps(d, s, previous, unlocked_rules, instruction, explicit_max)
     allow_partial(d, s, patch.publishedAt)
     d.ambiguities.extend(issue(None, "instruction", q, False) for q in patch.questions)
     if (

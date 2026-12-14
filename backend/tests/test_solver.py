@@ -296,3 +296,156 @@ def test_large_incumbent_avoids_minute_fragments_when_budget_expires(plan):
     assert not solved.unscheduled
     assert len(timetable[("report", "1")]) <= 12
     assert max(b - a for a, b in timetable[("report", "1")]) >= 90
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_coalesce_zero_gap_fragments_and_extend_in_place(plan, fallback):
+    # 1. Existing touching zero-gap fragments merge and extend into a single continuous block.
+    s = tasks(plan, [13, 149])
+    s["horizonEnd"] = "2026-12-02T09:00:00+08:00"
+    s["preferences"].update(breakMinutes=0, maxDailyTaskMinutes=360, preserveExistingPlans=True)
+    s["preferences"]["rules"] = [
+        dict(weekday=d, localDate=None, startMinute=540, endMinute=1260, kind="AVAILABLE", weight=100, reason="")
+        for d in range(1, 8)
+    ] + [
+        dict(
+            weekday=None,
+            localDate="2026-11-30",
+            startMinute=1260,
+            endMinute=1380,
+            kind="AVAILABLE",
+            weight=100,
+            reason="延长",
+        )
+    ]
+    s["items"][-1]["executionWindows"] = [
+        dict(startAt="2026-11-30T19:00:00+08:00", endAt="2026-11-30T23:00:00+08:00")
+    ]
+    s["blocks"] = [
+        dict(
+            id="b1",
+            itemId="report",
+            stepId="0",
+            startAt="2026-11-30T19:00:00+08:00",
+            endAt="2026-11-30T19:13:00+08:00",
+            mobility="MOVABLE",
+            source="AI",
+            status="ACTIVE",
+            revision=1,
+        ),
+        dict(
+            id="b2",
+            itemId="report",
+            stepId="1",
+            startAt="2026-11-30T19:13:00+08:00",
+            endAt="2026-11-30T19:38:00+08:00",
+            mobility="MOVABLE",
+            source="AI",
+            status="ACTIVE",
+            revision=1,
+        ),
+        dict(
+            id="b3",
+            itemId="report",
+            stepId="1",
+            startAt="2026-11-30T19:38:00+08:00",
+            endAt="2026-11-30T21:00:00+08:00",
+            mobility="MOVABLE",
+            source="AI",
+            status="ACTIVE",
+            revision=1,
+        ),
+    ]
+    req = request(plan)
+    res = solve(req, force_fallback=fallback)
+    assert not res.unscheduled
+    placed = slots(req, res)
+    assert len(placed[("report", "1")]) == 1
+    assert placed[("report", "1")][0][1] - placed[("report", "1")][0][0] == 149
+    assert any(o.op == "MOVE_BLOCK" and o.blockId == "b2" for o in res.operations)
+    assert any(o.op == "REMOVE_BLOCK" and o.blockId == "b3" for o in res.operations)
+
+    # 2. Fresh zero-gap schedule for a >120m splittable step uses one continuous block, not touching splits.
+    s["blocks"] = []
+    req_fresh = request(plan)
+    res_fresh = solve(req_fresh, force_fallback=fallback)
+    assert not res_fresh.unscheduled
+    assert len(slots(req_fresh, res_fresh)[("report", "1")]) == 1
+
+    # 3. With breakMinutes=10, extending an existing block in place beats spawning an extra fragment.
+    s2 = tasks(plan, [100], chain=False)
+    s2["preferences"].update(breakMinutes=10, maxDailyTaskMinutes=360, preserveExistingPlans=True)
+    s2["items"][-1]["executionWindows"] = [
+        dict(startAt="2026-11-30T19:00:00+08:00", endAt="2026-11-30T23:00:00+08:00")
+    ]
+    s2["blocks"] = [
+        dict(
+            id="ext-b",
+            itemId="report",
+            stepId="0",
+            startAt="2026-11-30T20:00:00+08:00",
+            endAt="2026-11-30T21:00:00+08:00",
+            mobility="MOVABLE",
+            source="AI",
+            status="ACTIVE",
+            revision=1,
+        )
+    ]
+    req_ext = request(plan)
+    res_ext = solve(req_ext, force_fallback=fallback)
+    assert not res_ext.unscheduled
+    assert len(res_ext.operations) == 1
+    assert res_ext.operations[0].op == "MOVE_BLOCK" and res_ext.operations[0].blockId == "ext-b"
+    assert res_ext.operations[0].startAt.strftime("%H:%M") == "20:00"
+    assert res_ext.operations[0].endAt.strftime("%H:%M") == "21:40"
+
+    # 4. When an occupied interval blocks extension, preserve existing block instead of moving it away.
+    s2["items"][-1]["executionWindows"] = [
+        dict(startAt="2026-11-30T14:00:00+08:00", endAt="2026-11-30T15:00:00+08:00"),
+        dict(startAt="2026-11-30T17:00:00+08:00", endAt="2026-11-30T21:00:00+08:00"),
+    ]
+    s2["blocks"][0].update(startAt="2026-11-30T14:00:00+08:00", endAt="2026-11-30T15:00:00+08:00")
+    req_sep = request(plan)
+    res_sep = solve(req_sep, force_fallback=fallback)
+    assert not res_sep.unscheduled
+    assert len(res_sep.operations) == 1 and res_sep.operations[0].op == "CREATE_BLOCK"
+    assert len(slots(req_sep, res_sep)[("report", "0")]) == 2
+
+    # 5. Midnight boundary is never merged across days even when breakMinutes=0.
+    s3 = tasks(plan, [120], chain=False)
+    s3["preferences"].update(breakMinutes=0, maxDailyTaskMinutes=360, preserveExistingPlans=True)
+    s3["preferences"]["rules"] = [
+        dict(weekday=d, localDate=None, startMinute=0, endMinute=1440, kind="AVAILABLE", weight=100, reason="")
+        for d in range(1, 8)
+    ]
+    s3["items"][-1]["executionWindows"] = [
+        dict(startAt="2026-11-30T23:00:00+08:00", endAt="2026-12-01T01:00:00+08:00")
+    ]
+    s3["blocks"] = [
+        dict(
+            id="day1",
+            itemId="report",
+            stepId="0",
+            startAt="2026-11-30T23:00:00+08:00",
+            endAt="2026-12-01T00:00:00+08:00",
+            mobility="MOVABLE",
+            source="AI",
+            status="ACTIVE",
+            revision=1,
+        ),
+        dict(
+            id="day2",
+            itemId="report",
+            stepId="0",
+            startAt="2026-12-01T00:00:00+08:00",
+            endAt="2026-12-01T01:00:00+08:00",
+            mobility="MOVABLE",
+            source="AI",
+            status="ACTIVE",
+            revision=1,
+        ),
+    ]
+    req_mid = request(plan)
+    res_mid = solve(req_mid, force_fallback=fallback)
+    assert not res_mid.unscheduled
+    assert len(slots(req_mid, res_mid)[("report", "0")]) == 2

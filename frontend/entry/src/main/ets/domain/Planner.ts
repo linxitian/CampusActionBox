@@ -42,6 +42,25 @@ type Allocation=Map<string,Span[]>
 
 function key(item:string,step:string|null):string {return step ? 's'+step : 'i'+item}
 
+function effectiveMax(policy:SessionPolicy,gap:number):number {
+  return policy.splittable && gap===0 ? 1440 : policy.maxMinutes
+}
+
+function coalesceSpans(u:Unit,spans:Span[],gap:number):Span[] {
+  const ordered=spans.slice().sort((a,b)=>a.start-b.start)
+  if (!ordered.length || gap!==0 || !u.policy.splittable) return ordered
+  const cap=effectiveMax(u.policy,gap)*MINUTE
+  const merged:Span[]=[]
+  for (const r of ordered) {
+    const prev=merged.length ? merged[merged.length-1] : undefined
+    if (prev && prev.end===r.start && r.end-prev.start<=cap &&
+      u.windows.some(w=>w.start<=prev.start && r.end<=w.end)) {
+      merged[merged.length-1]={start:prev.start,end:r.end}
+    } else merged.push({start:r.start,end:r.end})
+  }
+  return merged
+}
+
 function problem(request:PlanRequest):Problem {
   const s=request.snapshot
   const start=Math.ceil(ms(s.now)/MINUTE)*MINUTE,end=Math.floor(ms(s.horizonEnd)/MINUTE)*MINUTE
@@ -128,7 +147,7 @@ function check(p:Problem,slots:Allocation,checkParents=true):void {
       const length=(b.end-b.start)/MINUTE
       requireRule(b.start>=p.start && b.end<=p.end && length>0 && b.start%MINUTE===0 && b.end%MINUTE===0,
         '请使用未来的整分钟时段')
-      requireRule(length<=u.policy.maxMinutes && (length>=u.policy.minMinutes ||
+      requireRule(length<=effectiveMax(u.policy,p.gap) && (length>=u.policy.minMinutes ||
         j===ordered.length-1 && total===u.need && u.kept.every(k=>k.end<=b.start)), '单次用时不符合要求')
       const w=u.windows.find(w=>w.start<=b.start && b.end<=w.end)
       requireRule(w,'请避开已有安排、截止时间和休息时段')
@@ -215,9 +234,62 @@ function greedy(p:Problem,preserve=p.request.snapshot.preferences.preserveExisti
     budgets[w.day]-=minutes([r])
     busy.push(padded(r,p.gap))
   }
+  function replaceBusy(old:Span,next:Span):void {
+    const index=busy.findIndex(r=>r.start===old.start && r.end===old.end)
+    if (index>=0) busy[index]=next
+    else busy.push(next)
+  }
+  function extendExisting(u:Unit,existing:Span[],after:number,limit:number,need:number):number {
+    if (!existing.length || need<=0) return need
+    const cap=effectiveMax(u.policy,p.gap)
+    existing.sort((a,b)=>a.start-b.start)
+    for (let i=0;i<existing.length && need>0;i++) {
+      const cur=existing[i]
+      const w=u.windows.find(v=>v.start<=cur.start && cur.end<=v.end)
+      if (!w || !budgets[w.day]) continue
+      const hi=Math.min(w.end,limit),lo=Math.max(w.start,after)
+      const own=padded(cur,p.gap)
+      let dropped=false
+      const others=busy.filter(r=>{
+        if (!dropped && r.start===own.start && r.end===own.end) {dropped=true;return false}
+        return true
+      })
+      let left=cur.start,right=cur.end
+      const used=():number=>Math.round((right-left)/MINUTE)
+      if (right<hi && budgets[w.day]>0 && cap-used()>0) {
+        const freeAfter=subtract([{start:right,end:hi}],others)
+        if (freeAfter.length && freeAfter[0].start===right) {
+          const add=Math.min(Math.floor((freeAfter[0].end-right)/MINUTE),budgets[w.day],cap-used(),need)
+          if (add>0) {
+            right+=add*MINUTE
+            budgets[w.day]-=add
+            need-=add
+          }
+        }
+      }
+      if (need>0 && left>lo && budgets[w.day]>0 && cap-used()>0) {
+        const freeBefore=subtract([{start:lo,end:left}],others)
+        const tail=freeBefore.length ? freeBefore[freeBefore.length-1] : undefined
+        if (tail && tail.end===left) {
+          const add=Math.min(Math.floor((left-tail.start)/MINUTE),budgets[w.day],cap-used(),need)
+          if (add>0) {
+            left-=add*MINUTE
+            budgets[w.day]-=add
+            need-=add
+          }
+        }
+      }
+      if (left!==cur.start || right!==cur.end) {
+        existing[i]={start:left,end:right}
+        replaceBusy(own,padded(existing[i],p.gap))
+      }
+    }
+    if (p.gap===0 && u.policy.splittable) data.set(u.key,coalesceSpans(u,existing,p.gap))
+    return need
+  }
   for (const u of p.units.values()) {
     if (!preserve || !u.mutable || !u.old.length) continue
-    const prior=u.old.map(span)
+    const prior=coalesceSpans(u,u.old.map(span),p.gap)
     if (prior.some(r=>r.start<ready(p,u,data) || r.end>(limits.get(u.key) ?? Infinity))) continue
     const attempt=new Map(data)
     attempt.set(u.key,prior)
@@ -237,8 +309,10 @@ function greedy(p:Problem,preserve=p.request.snapshot.preferences.preserveExisti
     pending.delete(u.key)
     const after=ready(p,u,data)
     const pol=u.policy
-    if (!pol.splittable && (u.kept.length || u.need>pol.maxMinutes)) continue
+    const cap=effectiveMax(pol,p.gap)
+    if (!pol.splittable && (u.kept.length || u.need>cap)) continue
     let need=u.need-minutes(data.get(u.key) ?? [])
+    need=extendExisting(u,data.get(u.key) ?? [],after,limits.get(u.key) ?? Infinity,need)
     while (need>0) {
       let best:{r:Span;w:Window;score:number} | undefined
       for (const w of u.windows) {
@@ -251,16 +325,16 @@ function greedy(p:Problem,preserve=p.request.snapshot.preferences.preserveExisti
           const first=Math.ceil(piece.start/MINUTE)*MINUTE
           const starts=new Set([first,...prefs.map(q=>q.start).filter(a=>a>first && a<piece.end)])
           for (const start of starts) {
-            const max=Math.min(Math.floor((piece.end-start)/MINUTE),budgets[w.day],pol.maxMinutes,need)
+            const max=Math.min(Math.floor((piece.end-start)/MINUTE),budgets[w.day],cap,need)
             if (max<Math.min(pol.minMinutes,need) || !pol.splittable && max<need) continue
             if (max<pol.minMinutes && (data.get(u.key) ?? []).concat(u.kept).some(v=>v.end>start)) continue
-            const target=need>=2*pol.preferredMinutes ? pol.maxMinutes : pol.preferredMinutes
+            const target=(pol.splittable && p.gap===0) || need>=2*pol.preferredMinutes ? cap : pol.preferredMinutes
             let length=max>=need ? need : Math.min(max,target)
             if (need>length && need-length<pol.minMinutes && length>=2*pol.minMinutes) length=need-pol.minMinutes
             const r={start,end:start+length*MINUTE}
             const preferred=prefs.filter(q=>q.start<=start && q.end>=r.end)
               .reduce((n,q)=>Math.max(n,q.weight),0)
-            const score=(start-p.start)/MINUTE-(limits.has(u.key)?0:15*preferred)+(length<need && need<=pol.maxMinutes ? 3600:0)
+            const score=(start-p.start)/MINUTE-(limits.has(u.key)?0:15*preferred)+(length<need && need<=cap ? 3600:0)
             if (!best || score<best.score || score===best.score && start<best.r.start) best={r,w,score}
           }
         }
@@ -269,6 +343,8 @@ function greedy(p:Problem,preserve=p.request.snapshot.preferences.preserveExisti
       reserve(u,best.r,best.w)
       need-=minutes([best.r])
     }
+    const placed=data.get(u.key)
+    if (placed && placed.length && p.gap===0 && pol.splittable) data.set(u.key,coalesceSpans(u,placed,p.gap))
   }
   return data
 }
@@ -424,7 +500,7 @@ export function checkManualSlot(s:Snapshot,block:Block,now:number):void {
   requireRule(amount<=limit,'安排超过剩余用时')
   const pol=(step ?? item).sessionPolicy
   requireRule(pol.splittable || (siblings.length===1 && amount===limit),'这项工作需要一次完成')
-  requireRule(length<=pol.maxMinutes && (length>=pol.minMinutes ||
+  requireRule(length<=effectiveMax(pol,s.preferences.breakMinutes) && (length>=pol.minMinutes ||
     (amount===limit && siblings.every(b=>ms(b.endAt)<=end))),'单次用时不符合要求')
   if (step) for(const edge of s.dependencies) {
     if (edge.successorId===step.id) {
