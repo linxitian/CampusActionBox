@@ -41,6 +41,8 @@ export interface Reminder {
 
 export interface Options {
   disabledRules?: AvailabilityRule[]
+  hiddenPending?: string[]
+  setupFinished?: boolean
   readIds?: string[]
   nickname: string
   avatar: string
@@ -80,6 +82,9 @@ export interface LastInput {
 
 export interface DraftRecord {
   manualPlan?:boolean
+  supplement?:boolean
+  keepSourceImage?:boolean
+  repeatedSource?:boolean
   lastInput?:LastInput
   id: string
   text: string

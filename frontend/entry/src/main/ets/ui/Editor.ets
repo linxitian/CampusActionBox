@@ -2,6 +2,7 @@ import { Model, Route, action, uuid } from '../app/Model'
 import { ImportFlow } from '../app/ImportFlow'
 import { State } from '../domain/State'
 import { Draft, Step, Item, Semester } from '../domain/Contracts'
+import { previewTerms } from '../domain/Pending'
 import { draftSteps, draftItems } from '../domain/Draft'
 import { Fields, blankFields, editData, setField, saveFields, deletePart } from '../domain/Editor'
 import { BG, CARD, SUB, TEXT, INK, BLUE, DANGER, TINT, PageBar, EntryField, MainButton, MenuLine } from './Kit'
@@ -29,7 +30,9 @@ export struct Editor {
     return upcoming.concat(this.vm.schedule.items.filter(i=>i.kind==='COURSE' && i.status==='PENDING' && !upcoming.some(x=>x.id===i.id)))
   }
   @Computed
-  get term():Semester|undefined {return this.vm.schedule.semesters.find(t=>t.id===this.f.term)}
+  get terms():Semester[] {return previewTerms(this.vm.schedule,this.flow?.draft ?? undefined)}
+  @Computed
+  get term():Semester|undefined {return this.terms.find(t=>t.id===this.f.term)}
 
   aboutToAppear():void {
     try {
@@ -83,14 +86,19 @@ export struct Editor {
   @Builder
   courseFields() {
     Column({space:13}) {
-      if (this.vm.schedule.semesters.length) {
+      if (this.terms.length) {
         Text('学期').fontColor(SUB).fontSize(13).width('100%')
-        Select(this.vm.schedule.semesters.map((s:Semester):SelectOption=>{return {value:s.name}}))
+        Select(this.terms.map((s:Semester):SelectOption=>{return {value:s.name}}))
           .width('100%').height(48).value(this.term?.name ?? '选择学期')
-          .onSelect((i:number)=>this.set('term',this.vm.schedule.semesters[i].id))
+          .onSelect((i:number)=>this.set('term',this.terms[i].id))
       } else {
-        MenuLine({title:'设置学期与节次',detail:'请先填写学校实际的上课时间',icon:$r('app.media.ic_cap'),
-          press:()=>this.vm.go('settings','term')})
+        if(this.flow) {
+          Text('可先保存已知信息，回到预览后告诉 AI 学期起点、周次或节次时间。')
+            .fontColor(SUB).fontSize(14).lineHeight(21).width('100%')
+        } else {
+          MenuLine({title:'补充学期与节次',detail:'也可先保存已知信息',icon:$r('app.media.ic_cap'),
+            press:()=>this.vm.go('settings','term')})
+        }
       }
       this.input('任课教师','teacher',this.f.teacher,'选填')
       Row({space:8}) {
@@ -187,7 +195,7 @@ export struct Editor {
             if(!this.f.stepId) {this.input('地点','location',this.f.location,'选填')}
             if(this.f.kind==='FIXED') {
               this.input('开始时间','start',this.f.start,'年-月-日 时:分')
-              this.input('结束时间','end',this.f.end,'年-月-日 时:分')
+              this.input('结束时间','end',this.f.end,'选填，可只填 16:30')
             }
             EntryField({label:'要求与备注',value:this.f.description,hint:'选填',multiline:true,
               change:(v:string)=>this.set('description',v)})

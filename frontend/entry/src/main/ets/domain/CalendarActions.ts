@@ -1,7 +1,7 @@
 import type { Action,State } from './State'
 import type { Block, Item } from './Contracts'
 import { newBlock,newItem } from './State'
-import { calendar, occupied, ms, iso, live, MINUTE } from './Time'
+import { calendar, occupied, ms, iso, live, MINUTE, dateKey, minuteOf } from './Time'
 import { requireRule } from './Rules'
 import { cancel,findItem } from './Lifecycle'
 import { remaining } from './Availability'
@@ -66,6 +66,25 @@ export function changeOccurrence(state:State,slot:string,id:string,start:number,
 
 export function quickSave(state:State,cmd:Action,form:QuickValues,origin:number,id:string,slotId:string):void {
   const s=state.schedule,p=s.preferences
+  if (!form.slot && !form.assign && (!form.start.trim() || !form.end.trim())) {
+    const left=form.start.trim()?parseTime(form.start,p.timezone):null
+    const right=form.end.trim()?parseTime(form.end,p.timezone):null
+    const item=newItem(id,form.title.trim() || form.location.trim() || '未命名日程','FIXED',p)
+    item.location=form.location.trim() || null
+    item.description=form.text
+    item.reminderMinutes=form.lead.trim()?numberField(form.lead,-1,43200,'提前提醒分钟'):null
+    item.deadlineAt=form.due.trim()?iso(parseTime(form.due,p.timezone)):null
+    item.pendingTime={localDate:left!==null?dateKey(left,p.timezone):right!==null?dateKey(right,p.timezone):null,
+      startMinute:left===null?null:minuteOf(left,p.timezone),endMinute:right===null?null:minuteOf(right,p.timezone),
+      minutes:null,relativeDay:null}
+    s.items.push(item)
+    cmd.target=id
+    cmd.type='ADD_FIXED'
+    cmd.reason='FIXED_CHANGED'
+    cmd.skipReplan=true
+    cmd.description=left!==null?'已在课表标出开始时间':'日程已保存，可在信息待定中补充'
+    return
+  }
   const a=parseTime(form.start,p.timezone),z=parseTime(form.end,p.timezone)
   requireRule(a<z,'结束时间应晚于开始时间')
   const existing=form.slot?locateBlock(state,form.slot,origin):undefined
@@ -93,6 +112,7 @@ export function quickSave(state:State,cmd:Action,form:QuickValues,origin:number,
     requireRule(a>=cmd.at,'请使用未来的空档')
     const children=s.steps.filter(t=>t.itemId===item.id && live(t.status))
     requireRule(!children.length || children.some(t=>t.id===step),'请选择需要安排的步骤')
+    if(form.assign)delete item.pendingTime
     cmd.type=existing?'MOVE':'PLACE'
     cmd.affected=[item.id]
   } else {
@@ -125,7 +145,7 @@ export function deleteSlot(state:State,cmd:Action,slot:string,atTime:number,whol
     if (whole) {
       const rule=s.courseRules.find(r=>slot.startsWith(r.id+':'))
       requireRule(rule,'课程周期不存在')
-      if(s.courseRules.filter(r=>r.itemId===b.itemId).length===1) cancel(state,b.itemId,cmd.at,true)
+      if(s.courseRules.filter(r=>r.itemId===b.itemId).length===1 && !findItem(state,b.itemId).pendingCourses?.length) cancel(state,b.itemId,cmd.at,true)
       else {
         s.courseRules=s.courseRules.filter(r=>r.id!==rule.id)
         s.courseExceptions=s.courseExceptions.filter(e=>e.ruleId!==rule.id)

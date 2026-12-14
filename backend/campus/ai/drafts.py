@@ -11,6 +11,9 @@ from ..dto import (
     Item,
     Block,
     CourseRule,
+    PendingCourse,
+    PendingTime,
+    Dependency,
     CourseException,
     CourseChangeHint,
     DeleteDraftObject,
@@ -23,7 +26,7 @@ from ..dto import (
     SessionPolicy,
 )
 from ..boundary import stale
-from ..scheduler.timebox import check, zone
+from ..scheduler.timebox import check
 from .semantics import (
     uid,
     issue,
@@ -38,6 +41,11 @@ from .semantics import (
     unique_target,
 )
 from .shapes import Findings, Finding, Edit, Refinement
+from .partial import allow_partial, facts, resolve_time, normalize_edit_time
+from .academic import (
+    Session, as_term, bindable, overlay_calendar, patch_calendar, reconcile_courses,
+    sessions, term_for, weeks,
+)
 
 UPSERTS = {
     "ITEM": UpsertItem,
@@ -85,6 +93,9 @@ def remove(d: Draft, id: str):
     ]
     d.dependencyReplaceItemIds = [x for x in d.dependencyReplaceItemIds if x != id]
     d.ambiguities = [a for a in d.ambiguities if a.targetId not in children | rules | {id}]
+    for item in values(d, "ITEM"):
+        if item.relatedCourseId == id:
+            item.relatedCourseId = None
 
 
 def set_steps(d: Draft, item: Item, parts, s: Snapshot, override: int | None = None):
@@ -103,23 +114,6 @@ def set_steps(d: Draft, item: Item, parts, s: Snapshot, override: int | None = N
         d.dependencyReplaceItemIds.append(item.id)
     if steps:
         item.estimatedMinutes = item.remainingMinutes = sum(x.estimatedMinutes for x in steps)
-
-
-def term_for(s: Snapshot):
-    if not s.semesters:
-        return None
-    current = s.now.astimezone(zone(s.preferences.timezone)).date()
-    relevant = [
-        t for t in s.semesters if t.week1Monday <= current < t.week1Monday + timedelta(weeks=t.weekCount)
-    ]
-    return relevant[0] if len(relevant) == 1 else s.semesters[0] if len(s.semesters) == 1 else None
-
-
-def weeks(raw, parity, count: int) -> list[int]:
-    result = raw if raw else list(range(1, count + 1)) if parity else []
-    if parity in ("odd", "even"):
-        result = [w for w in result if w % 2 == (1 if parity == "odd" else 0)]
-    return sorted(set(result))
 
 
 def _same_rule(rule: CourseRule, day: int, first: int, last: int, week_days: list[int]) -> bool:
@@ -164,17 +158,21 @@ def course(
     day = f.weekday or (old.weekday if old else None)
     first = f.startPeriod or (old.startPeriod if old else None)
     last = f.endPeriod or (old.endPeriod if old else first)
-    if not term:
-        d.ambiguities.append(issue(item.id, "semesterId", "请设置真实学期和节次后重新核对课程。"))
-    if not (day and first and last and week_days):
-        d.ambiguities.append(issue(item.id, "courseRule", "请补充上课星期、节次和实际教学周。"))
-        return
-    if term and (
+    if first and last and first > last:
+        first = last = None
+    if not (day and first and last and week_days) or not term or (
         max(week_days) > term.weekCount
-        or first > last
         or not {first, last}.issubset({p.periodNo for p in term.periods})
     ):
-        d.ambiguities.append(issue(item.id, "courseRule", "节次或周次超出当前学期，请核对。"))
+        if old:
+            d.ambiguities.append(issue(item.id, "courseRule", "请核对原课程所在学期和节次。"))
+            return
+        row = PendingCourse(id=uid(), semesterId=term.id if term else None, weekday=day,
+                            startPeriod=first, endPeriod=last, weeks=week_days, parity=f.parity,
+                            teacher=f.teacher, location=f.location)
+        if not any(v.model_dump(exclude={"id"}) == row.model_dump(exclude={"id"}) for v in item.pendingCourses or []):
+            item.pendingCourses = [*(item.pendingCourses or []), row]
+        return
     if any(r.itemId == item.id and _same_rule(r, day, first, last, week_days) for r in values(d, "COURSE_RULE")):
         d.notices.append("同一份导入已合并重复课次：" + item.title)
         return
@@ -444,9 +442,13 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
             else:
                 d.notices.append(note)
         for question in f.questions:
-            d.ambiguities.append(issue(item.id, "review", question))
+            d.ambiguities.append(issue(item.id, "review", question, existing is not None))
         if f.kind == "FIXED":
             fixed(d, item, f, s)
+            if not any(b.itemId == item.id for b in values(d, "BLOCK")):
+                item.pendingTime = facts(f, data, s, reference, images)
+            else:
+                item.pendingTime = None
         elif f.kind == "COURSE":
             course(d, item, f, s, existing, allow_append=allow_append_course)
         else:
@@ -461,6 +463,11 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
                 d.autoEstimateItemIds.append(item.id)
             if not item.estimatedMinutes:
                 d.ambiguities.append(issue(item.id, "estimatedMinutes", "请补充预计用时。"))
+            if not existing and not any((f.autoPlan, f.deadlineAt, f.earliestStartAt, f.executionWindows,
+                     any(p.deadlineAt or p.earliestStartAt or p.executionWindows for p in f.steps))):
+                item.pendingTime = facts(f, data, s, reference, images)
+    patch_calendar(d, s, found.calendar)
+    reconcile_courses(d, s)
     summarize(d)
     return d
 
@@ -480,6 +487,7 @@ def overlay(s: Snapshot, d: Draft) -> Snapshot:
     if d.baseRevision != s.revision:
         raise stale()
     result = s.model_copy(deep=True)
+    overlay_calendar(result, d)
     if d.temporaryPreferences:
         result.preferences = d.temporaryPreferences.model_copy(deep=True)
     touched = set()
@@ -534,6 +542,11 @@ def initial_request(s: Snapshot, d: Draft, request_id: str) -> PlanRequest | Non
     if any(a.blocking for a in d.ambiguities) or not d.operations and not d.temporaryPreferences:
         return None
     over = overlay(s, d)
+    items = values(d, "ITEM")
+    if items and not d.temporaryPreferences and all(i.pendingTime or i.pendingCourses for i in items) and all(
+        o.op in ("UPSERT_ITEM", "UPSERT_STEP") for o in d.operations
+    ):
+        return None
     return PlanRequest(
         requestId=request_id, baseRevision=s.revision, snapshot=over, reason="INITIAL", affectedItemIds=[]
     )
@@ -560,35 +573,54 @@ def refine_context(d: Draft, s: Snapshot | None = None) -> list[dict]:
             include={
                 "title",
                 "description",
+                "kind",
                 "estimatedMinutes",
                 "deadlineAt",
+                "earliestStartAt",
+                "executionWindows",
+                "importance",
+                "prioritySource",
+                "priority",
+                "sessionPolicy",
                 "location",
                 "reminderMinutes",
             },
         )
         brief["index"] = index
+        steps = [x for x in values(d, "STEP") if x.itemId == i.id]
+        indexes = {x.id: j for j, x in enumerate(steps, 1)}
         brief["steps"] = [
-            {"step": j, "title": x.title, "minutes": x.estimatedMinutes}
-            for j, x in enumerate((s for s in values(d, "STEP") if s.itemId == i.id), 1)
+            {"step": j, "title": x.title, "minutes": x.estimatedMinutes,
+             "after": [indexes[e.predecessorId] for e in d.dependencies
+                       if e.successorId == x.id and e.predecessorId in indexes]}
+            for j, x in enumerate(steps, 1)
         ]
-        rules = [r for r in values(d, "COURSE_RULE") if r.itemId == i.id]
-        if len(rules) == 1:
-            brief.update(
-                rules[0].model_dump(
-                    mode="json", include={"weekday", "weeks", "teacher", "startPeriod", "endPeriod"}
-                )
-            )
-        elif len(rules) > 1:
-            brief["sessions"] = [
+        if i.relatedCourseId:
+            brief["relatedCourse"] = next((x.title for x in values(d, "ITEM") + (s.items if s else [])
+                                           if x.id == i.relatedCourseId), "")
+        rules = sessions(d, i)
+        if rules:
+            parts = [
                 {
                     "slot": k,
-                    **r.model_dump(
-                        mode="json",
-                        include={"weekday", "weeks", "teacher", "startPeriod", "endPeriod", "location"},
-                    ),
+                    **r.model_dump(mode="json", include={"weekday", "weeks", "teacher", "startPeriod",
+                                                        "endPeriod", "location", "parity"}),
                 }
                 for k, r in enumerate(rules, 1)
             ]
+            if len(rules) == 1:
+                brief.update(parts[0])
+            else:
+                brief["sessions"] = parts
+        issues = [q for q in d.ambiguities if q.targetId == i.id]
+        if issues:
+            brief["toCheck"] = [dict(field=q.field, message=q.message) for q in issues[:5]]
+        if i.pendingTime:
+            brief["timeUnspecified"] = True
+            brief["pendingTime"] = i.pendingTime.model_dump(mode="json", exclude_none=True)
+        for q in issues:
+            if q.field == "endAt" and q.proposedValue:
+                brief["startAt"] = q.proposedValue
         for b in values(d, "BLOCK"):
             if b.itemId == i.id:
                 brief.update(b.model_dump(mode="json", include={"startAt", "endAt"}))
@@ -647,10 +679,11 @@ def _mentioned_weekdays(text: str) -> list[int]:
     return days
 
 
-def _course_targets(rules: list[CourseRule], e: Edit, instruction: str) -> list[CourseRule]:
+def _course_targets(rules: list[Session], e: Edit, instruction: str) -> list[Session]:
     if not rules:
         return []
     if len(rules) == 1:
+        check((e.slot or e.step or 1) == 1, "未找到指定的课次。")
         return [rules[0]]
     slot_idx = e.slot or e.step
     if slot_idx:
@@ -664,7 +697,9 @@ def _course_targets(rules: list[CourseRule], e: Edit, instruction: str) -> list[
         matched = [r for r in rules if r.weekday == e.weekday]
         if len(matched) == 1:
             return matched
-    if e.weekday is None and e.startPeriod is None and e.endPeriod is None:
+    if re.search(r"全部|所有|统一|都|每次|每一", instruction):
+        return rules
+    if not any((e.teacher, e.location, e.weekday, e.startPeriod, e.endPeriod, e.weeks, e.parity, e.clear)):
         return rules
     check(False, "该课程有多个课次，请说明要调整星期几或第几节。")
     return []
@@ -793,6 +828,8 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
     d = previous.model_copy(deep=True)
     d.draftRevision += 1
     d.plan = None
+    d.planDeferred = False
+    d.ambiguities = [q for q in d.ambiguities if q.field != "instruction"]
     original = values(d, "ITEM")
     extras = _extra_entries(d)
     if patch.temporary:
@@ -802,7 +839,46 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
         if proposed != previous_preferences:
             d.temporaryPreferences = proposed if proposed != s.preferences else None
         d.ambiguities.extend(m for m in messages if m.blocking or not patch.edits)
-    for e in patch.edits:
+    edits = list(patch.edits)
+    if patch.batch:
+        group = patch.batch
+        check(re.search("都|全部|所有|统一|每|批量|一起|缺|没|没有|空白|一律|这些", instruction) or len(original) == 1,
+              "请明确要一起调整的范围。")
+        for index, i in enumerate(original, 1):
+            task = i.kind in ("FLEXIBLE","PROJECT")
+            if (group.scope == "TASKS" and not task) or (group.scope == "EVENTS" and i.kind != "FIXED"):
+                continue
+            data = group.model_dump(exclude={"scope","onlyMissing"}, exclude_none=True)
+            for field in list(data):
+                if field in ("localDate", "endClock") and (i.kind != "FIXED" or group.onlyMissing and (
+                        not i.pendingTime or getattr(i.pendingTime, "localDate" if field == "localDate" else "endMinute") is not None)):
+                    data.pop(field)
+                elif field in ("deadlineAt", "autoPlan") and not task:
+                    data.pop(field)
+                elif field == "minutes" and (i.kind == "COURSE" or i.kind == "FIXED"
+                        and group.onlyMissing and (not i.pendingTime or i.pendingTime.endMinute is not None or i.pendingTime.minutes)):
+                    data.pop(field)
+                elif group.onlyMissing and field not in ("minutes", "autoPlan") and getattr(i, field, None) is not None:
+                    data.pop(field)
+            if data:
+                edits.append(Edit(index=index, **data))
+    if patch.allCourses:
+        batch = patch.allCourses
+        check(re.search("都|全部|所有|全体|每门|统一|整张|每一|各门|全校|缺|没填|空白|没写", instruction),
+              "请明确哪些课程需要一起调整。")
+        for index, i in enumerate(original, 1):
+            if i.kind != "COURSE":
+                continue
+            for slot, row in enumerate(sessions(d, i), 1):
+                data = batch.model_dump(exclude={"onlyMissing"}, exclude_none=True)
+                if batch.onlyMissing:
+                    for field in list(data):
+                        source = i if field == "reminderMinutes" else row
+                        if getattr(source, field, None) or (field == "parity" and row.weeks):
+                            data.pop(field)
+                if data:
+                    edits.append(Edit(index=index, slot=slot, **data))
+    for e in edits:
         if e.index > len(original):
             extra_idx = e.index - len(original) - 1
             check(0 <= extra_idx < len(extras), "未找到指定的草稿事项。")
@@ -810,6 +886,7 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
             _refine_extra(d, s, kind, entry, e, instruction)
             continue
         item = original[e.index - 1]
+        e = normalize_edit_time(e, item, instruction, original, s, d)
         parts = [x for x in values(d, "STEP") if x.itemId == item.id]
         target_obj = item
         if e.step and item.kind != "COURSE":
@@ -820,15 +897,17 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                 re.search(r"删|移除|不要|去掉|忽略|取消|去除|不用", instruction), "请明确需要移除的内容。"
             )
             if item.kind == "COURSE":
-                rules = [x for x in values(d, "COURSE_RULE") if x.itemId == item.id]
+                rules = sessions(d, item)
                 if len(rules) > 1 and (e.slot or e.step or _mentioned_weekdays(instruction)):
-                    drop_rules = set(id(r) for r in _course_targets(rules, e, instruction))
+                    drop_rules = {r.id for r in _course_targets(rules, e, instruction)}
                     if len(drop_rules) < len(rules):
                         d.operations = [
                             o
                             for o in d.operations
-                            if not (isinstance(o, UpsertCourseRule) and id(o.value) in drop_rules)
+                            if not (isinstance(o, UpsertCourseRule) and o.value.id in drop_rules)
                         ]
+                        if item.pendingCourses:
+                            item.pendingCourses = [r for r in item.pendingCourses if r.id not in drop_rules]
                         continue
                 remove(d, item.id)
                 continue
@@ -843,7 +922,33 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
             ]
             parts.remove(target_obj)
         else:
-            fields = set(e.model_fields_set)
+            fields = {field for field in e.model_fields_set if getattr(e, field) is not None}
+            if e.clear:
+                check(re.search("清空|移除|去掉|取消|不需要|删|无|不要|不限|没有", instruction),
+                      "请明确说明需要清空的字段。")
+                for field in e.clear:
+                    if field == "relatedCourse":
+                        item.relatedCourseId = None
+                    elif field != "teacher" and hasattr(target_obj, field):
+                        setattr(target_obj, field, [] if field == "executionWindows" else "" if field == "description" else None)
+                fields.update(e.clear)
+            if e.confirmDuplicate:
+                check(re.search("另存|仍然添加|不是重复|不是同一|重复也|保留两|单独添|都保留", instruction),
+                      "请说明是否需要另存这条相似内容。")
+                fields.add("duplicate")
+            if e.after is not None:
+                check(e.step and all(k <= len(parts) and k != e.step for k in e.after),
+                      "请核对步骤编号和前置关系。")
+                d.dependencies = [edge for edge in d.dependencies if edge.successorId != target_obj.id]
+                d.dependencies.extend(Dependency(predecessorId=parts[k-1].id, successorId=target_obj.id)
+                                      for k in dict.fromkeys(e.after))
+                if item.id not in d.dependencyReplaceItemIds:
+                    d.dependencyReplaceItemIds.append(item.id)
+            if e.relatedCourse and item.kind != "COURSE":
+                choices = {i.id for i in s.items + original if i.kind == "COURSE"
+                           and normalized(i.title) == normalized(e.relatedCourse)}
+                check(len(choices) == 1, "没有找到唯一对应的课程，请补充课程全名。")
+                item.relatedCourseId = next(iter(choices))
             # Do not allow incidental summarization or repetitive instructions to erase manual edits.
             if not re.search(r"命名|改名|名称|标题|叫做|名字|改叫", instruction):
                 fields.discard("title")
@@ -851,14 +956,18 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                 if field in fields and getattr(e, field) is not None:
                     setattr(target_obj, field, getattr(e, field))
             edit_policy(target_obj.sessionPolicy, e)
-            if e.minutes:
+            if e.minutes and item.kind in ("FLEXIBLE", "PROJECT"):
                 target_obj.estimatedMinutes = target_obj.remainingMinutes = e.minutes
                 if parts and not e.step:
                     allocate(parts, e.minutes)
             if not e.step or item.kind == "COURSE":
                 for field in ("location", "importance", "reminderMinutes"):
                     if field in fields and getattr(e, field) is not None:
+                        if field == "location" and item.kind == "COURSE" and len(sessions(d, item)) > 1:
+                            continue
                         setattr(item, field, getattr(e, field))
+                if e.importance is not None:
+                    item.priority, item.prioritySource = e.importance, "USER"
                 if e.replaceSteps is not None:
                     check(re.search(r"步骤|拆分|分解|拆解|子任务", instruction), "修改步骤需要明确要求。")
                     set_steps(d, item, e.replaceSteps, s, e.minutes)
@@ -867,67 +976,42 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                     for part in parts:
                         edit_policy(part.sessionPolicy, e)
                 if item.kind == "COURSE":
-                    rules = [x for x in values(d, "COURSE_RULE") if x.itemId == item.id]
-                    term = term_for(s)
+                    rules = sessions(d, item)
+                    if not rules and any(a.field == "courseRule" and a.targetId == item.id for a in d.ambiguities):
+                        item.pendingCourses = [PendingCourse(id=uid(), semesterId=None, weekday=None,
+                            startPeriod=None, endPeriod=None, weeks=[], parity=None,
+                            teacher=None, location=item.location)]
+                        rules = sessions(d, item)
+                    term = as_term(d.calendar) or term_for(s)
                     targets = _course_targets(rules, e, instruction)
                     for r in targets:
                         for field in ("weekday", "teacher", "location", "startPeriod", "endPeriod"):
                             if getattr(e, field) is not None:
                                 setattr(r, field, getattr(e, field))
-                        if e.startPeriod is not None or e.endPeriod is not None:
+                        for field in ("teacher", "location"):
+                            if field in e.clear:
+                                setattr(r, field, None)
+                        if e.startPeriod and (not r.endPeriod or (not e.endPeriod and r.endPeriod < e.startPeriod)):
+                            r.endPeriod = e.startPeriod
+                        if r.startPeriod and r.endPeriod:
                             check(r.startPeriod <= r.endPeriod, "结束节次不能早于开始节次。")
-                            if term:
-                                check(
-                                    {r.startPeriod, r.endPeriod}.issubset({p.periodNo for p in term.periods}),
-                                    "节次超出当前学期设置，请核对。",
-                                )
                         if e.weeks or e.parity:
-                            r.weeks = weeks(e.weeks, e.parity, term.weekCount if term else 0)
-                            check(r.weeks, "请说明需要上课的教学周。")
-                            if term:
-                                check(max(r.weeks) <= term.weekCount, "教学周超出当前学期。")
-                    if term and all(
-                        r.startPeriod <= r.endPeriod
-                        and {r.startPeriod, r.endPeriod}.issubset({p.periodNo for p in term.periods})
-                        and r.weeks
-                        and max(r.weeks) <= term.weekCount
-                        for r in rules
-                    ):
+                            updated = weeks(e.weeks, e.parity, term.weekCount if term else 0)
+                            if isinstance(r, PendingCourse):
+                                r.parity = e.parity
+                            else:
+                                check(updated, "请说明需要上课的教学周。")
+                            r.weeks = updated
+                    if term and rules and all(bindable(r, term) for r in rules):
                         fields.add("courseRule")
-                if e.startAt or e.endAt:
-                    if item.kind == "FIXED":
-                        b = next((x for x in values(d, "BLOCK") if x.itemId == item.id), None)
-                        if b:
-                            duration = b.endAt - b.startAt
-                            b.startAt = e.startAt or b.startAt
-                            b.endAt = e.endAt or b.startAt + duration
-                            check(b.startAt < b.endAt, "结束时间必须晚于开始。")
-                        else:
-                            start = next(
-                                (
-                                    q.proposedValue
-                                    for q in d.ambiguities
-                                    if q.targetId == item.id and q.field == "endAt" and q.proposedValue
-                                ),
-                                None,
-                            )
-                            left = e.startAt or (datetime.fromisoformat(start) if start else None)
-                            check(left and e.endAt and left < e.endAt, "请一起给出开始和结束时间。")
-                            upsert(
-                                d,
-                                "BLOCK",
-                                Block(
-                                    id=uid(),
-                                    itemId=item.id,
-                                    stepId=None,
-                                    startAt=left,
-                                    endAt=e.endAt,
-                                    mobility="IMMUTABLE",
-                                    source="AI",
-                                    status="ACTIVE",
-                                    revision=1,
-                                ),
-                            )
+                precise = e.startAt or e.endAt or e.localDate or e.startClock or e.endClock
+                dated_note = item.kind == "FLEXIBLE" and item.pendingTime and not parts and not e.autoPlan
+                if item.kind != "COURSE" and (precise or item.kind == "FIXED" and e.minutes):
+                    if item.kind == "FIXED" or dated_note:
+                        resolve_time(d, item, s, e, patch.publishedAt)
+                        if dated_note and not item.pendingTime:
+                            item.kind = "FIXED"
+                            item.estimatedMinutes = item.remainingMinutes = None
                     else:
                         from ..dto import Interval
 
@@ -938,6 +1022,12 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                                 endAt=e.endAt or e.startAt + timedelta(minutes=item.remainingMinutes),
                             )
                         ]
+            if item.kind in ("FLEXIBLE", "PROJECT"):
+                if e.autoPlan is False:
+                    item.pendingTime = PendingTime(localDate=None, startMinute=None, endMinute=None,
+                                                   minutes=None, relativeDay=None)
+                elif e.autoPlan or e.deadlineAt or e.earliestStartAt or e.executionWindows or (e.startAt and not item.pendingTime):
+                    item.pendingTime = None
             if e.minutes:
                 fields.add("estimatedMinutes")
             d.ambiguities = [
@@ -946,8 +1036,22 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
         if parts:
             item.remainingMinutes = sum(v.remainingMinutes for v in parts)
             item.estimatedMinutes = sum(v.estimatedMinutes for v in parts)
+    if patch.additions:
+        check(not original and not extras or re.search("补|增加|加上|添加|漏|再来|还有|新建|另有|再安排", instruction),
+              "请明确说明要增加的事项。")
+        check(all(f.intent == "NEW" for f in patch.additions), "只能补充新事项。")
+        extra = create_draft(Findings(items=patch.additions), s, s.now, False)
+        d.operations.extend(extra.operations)
+        d.dependencies.extend(extra.dependencies)
+        d.dependencyReplaceItemIds.extend(extra.dependencyReplaceItemIds)
+        d.ambiguities.extend(extra.ambiguities)
+        d.notices = (d.notices or []) + (extra.notices or [])
+        d.autoEstimateItemIds = (d.autoEstimateItemIds or []) + (extra.autoEstimateItemIds or [])
+    patch_calendar(d, s, patch.calendar)
+    reconcile_courses(d, s)
+    allow_partial(d, s, patch.publishedAt)
     d.ambiguities.extend(issue(None, "instruction", q, False) for q in patch.questions)
-    if not patch.edits and not patch.temporary and not patch.questions:
+    if not edits and not patch.temporary and not patch.questions and not patch.additions and not patch.calendar and not patch.publishedAt:
         d.ambiguities.append(issue(None, "instruction", "没有识别到需要修改的字段。", False))
     summarize(d)
     return d

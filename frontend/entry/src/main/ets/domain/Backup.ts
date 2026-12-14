@@ -8,7 +8,7 @@ import { expire } from './Lifecycle'
 import { reconcileDesired } from './Reminder'
 
 export const MAX_BACKUP=16*1024*1024
-type Settings=Omit<Options,'avatar'|'readIds'|'keepImages'>
+type Settings=Omit<Options,'avatar'|'readIds'|'keepImages'|'setupFinished'|'hiddenPending'>
 interface Tombstone {id:string;deletedAt:number}
 interface Backup {
   format:string
@@ -74,7 +74,7 @@ export function unpack(raw:string,now:number,zone=deviceZone()):State {
   s.now=iso(now)
   s.horizonEnd=iso(now+7*DAY)
   out.schedule=s
-  out.options={...out.options,...data.settings}
+  out.options={...out.options,...data.settings,setupFinished:true}
   requireRule(!out.options.termId || s.semesters.some(t=>t.id===out.options.termId),'当前学期不存在')
   for (const t of s.semesters) dateKey(now,t.timezone)
   assertPreferences({...s.preferences,rules:data.settings.disabledRules ?? []})
@@ -101,7 +101,7 @@ export function unpack(raw:string,now:number,zone=deviceZone()):State {
 export function defaults(state:State):void {
   const old=state.options
   state.schedule.preferences=preferences(state.schedule.preferences.timezone)
-  state.options={...emptyState().options,nickname:old.nickname,avatar:old.avatar,termId:old.termId,readIds:old.readIds}
+  state.options={...emptyState().options,nickname:old.nickname,avatar:old.avatar,termId:old.termId,readIds:old.readIds,setupFinished:old.setupFinished,hiddenPending:old.hiddenPending}
 }
 
 export function originalPaths(state:State,drafts:DraftRecord[]):Set<string> {

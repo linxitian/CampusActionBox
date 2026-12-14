@@ -50,7 +50,7 @@ export function inbox(state:State,drafts:DraftRecord[],changes:Change[],now:numb
         state.missed[i.id]>=2?'多次错过计划，请核对剩余用时后继续排程':'上一时段已结束，请核对剩余用时',
         last?.at ?? ms(state.schedule.now),true,'detail',i.id)
     }
-    if(!live(i.status) || !i.deadlineAt || ms(i.deadlineAt)>now) continue
+    if(!live(i.status) || i.pendingTime || !i.deadlineAt || ms(i.deadlineAt)>now) continue
     if(state.options.overdue && !state.reminders.some(r=>r.key==='late:'+i.id && r.desired==='SCHEDULED' && r.at>=now-2*DAY))
       put('late:'+i.id+':'+i.deadlineAt,i.title,'截止时间已过，请更新进度或截止日期',ms(i.deadlineAt),true,'detail',i.id)
   }

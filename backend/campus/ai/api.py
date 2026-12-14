@@ -33,7 +33,9 @@ from . import prompts
 from .provider import Provider, prepare_image
 from .shapes import Findings, Parts, Three, PreferencePatch, Refinement
 from .semantics import breakdown, preferences
-from .drafts import create_draft, refine, refine_context, initial_request
+from .drafts import create_draft, refine, refine_context, initial_request, summarize
+from .partial import allow_partial
+from .academic import course_items, sessions
 
 router = APIRouter(prefix=PREFIX + "/ai")
 
@@ -91,10 +93,25 @@ def context(s: Snapshot, reference: datetime | None, images: bool) -> dict:
     }
 
 
+async def try_plan(request: Request, d: Draft, payload):
+    try:
+        d.plan = await compute(request, payload)
+    except Failure as exc:
+        # The editable proposal already passed overlay and revision checks.
+        # Do not discard it when the compute service has no capacity.
+        if exc.status not in (413, 429, 503, 504) or not d.operations:
+            raise
+        d.plan = None
+        d.planDeferred = True
+    if d.plan and d.plan.solverStatus in ("INFEASIBLE", "UNKNOWN") and d.operations:
+        d.plan = None
+        d.planDeferred = True
+
+
 async def propose(request: Request, s: Snapshot, d: Draft, rid: str):
     payload = initial_request(s, d, rid)
     if payload:
-        d.plan = await compute(request, payload)
+        await try_plan(request, d, payload)
     return result(d)
 
 
@@ -108,21 +125,32 @@ def _line(payload: dict) -> bytes:
 
 async def _understand(provider: Provider, found: Findings) -> None:
     for f in found.items:
+        if (f.intent == "NEW" and f.kind == "FLEXIBLE" and not f.steps and not f.deadlineAt
+                and re.fullmatch(r"(?:参加)?(?:班会|组会|例会|开会|校会|讲座|学术讲座|考试|面试|答辩)[。！]?", f.evidence.strip())):
+            # A title-only meeting has a missing time, not an open-ended study window.
+            f.kind = "FIXED"
+            f.startAt = f.endAt = f.localDate = None
         if f.intent != "NEW" or f.kind not in ("PROJECT", "FLEXIBLE"):
             continue
         if not f.steps and (
             f.kind == "PROJECT" or re.search("实验报告|课程设计|毕业论文|项目开发", f.title)
         ):
-            extra = await provider.ask(
-                Parts,
-                prompts.BREAKDOWN,
-                {"title": f.title, "description": f.description, "minutes": f.minutes},
-            )
-            f.steps = extra.steps
+            try:
+                extra = await provider.ask(
+                    Parts, prompts.BREAKDOWN,
+                    {"title": f.title, "description": f.description, "minutes": f.minutes},
+                )
+                f.steps = extra.steps
+            except Failure:
+                found.ignored.append(f"「{f.title}」未完成自动拆解，可以在预览中补充步骤。")
         if not f.steps and not f.estimate and not f.minutes:
-            f.estimate = await provider.ask(
-                Three, prompts.ESTIMATE, {"title": f.title, "description": f.description}
-            )
+            try:
+                f.estimate = await provider.ask(
+                    Three, prompts.ESTIMATE, {"title": f.title, "description": f.description}
+                )
+            except Failure:
+                # Let the preview mark a conservative, editable estimate.
+                pass
 
 
 async def _stream_analyze(
@@ -138,12 +166,14 @@ async def _stream_analyze(
         await _understand(provider, found)
         yield _line({"type": "stage", "stage": "ORGANIZING", "message": "正在整理"})
         d = create_draft(found, s, ref, bool(images))
+        allow_partial(d, s)
+        summarize(d)
         payload = initial_request(s, d, rid)
         if payload:
             yield _line(
                 {"type": "stage", "stage": "PLANNING", "message": "正在结合已有日程规划"}
             )
-            d.plan = await compute(request, payload)
+            await try_plan(request, d, payload)
         yield _line({"type": "stage", "stage": "DONE", "message": "预览生成完成"})
         yield _line({"type": "result", "draft": d.model_dump(mode="json", exclude_unset=True)})
     except Exception as exc:
@@ -193,6 +223,8 @@ async def analyze(request: Request):
     await _understand(provider, found)
     d = create_draft(found, s, ref, bool(images))
     if request.url.path.endswith("/analyze"):
+        allow_partial(d, s)
+        summarize(d)
         return await propose(request, s, d, rid)
     return result(d)
 
@@ -246,6 +278,16 @@ async def refine_draft(request: Request):
         "items": refine_context(data.draft, data.snapshot),
         **context(data.snapshot, None, False),
     }
+    d = data.draft
+    courses = course_items(d)
+    if courses:
+        payload["lastPeriod"] = max((r.endPeriod or 0 for i in courses for r in sessions(d, i)), default=0)
+        payload["lastTeachingWeek"] = max((w for i in courses for r in sessions(d, i) for w in r.weeks), default=0)
+        payload["proposedCalendar"] = (d.calendar.model_dump(mode="json", exclude={"id"}) if d.calendar else None)
+        if d.inferredWeekCount:
+            payload["weekCountIsLowerBound"] = True
+    if not d.operations:
+        payload["unresolved"] = [a.message for a in d.ambiguities][:10]
     patch = await request.app.state.model.ask(Refinement, prompts.REFINE, payload)
     d = refine(data.draft, data.snapshot, patch, data.instruction)
     return await propose(request, data.snapshot, d, data.requestId)

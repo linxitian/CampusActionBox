@@ -94,7 +94,7 @@ export function reopen(state: State, action: Action, itemId: string, stepId: str
   delete state.missed[itemId]
   item.status = 'PENDING'
   updateProgress(state,item)
-  if (item.kind === 'FIXED') {
+  if (item.kind === 'FIXED' && !item.pendingTime) {
     const block = state.schedule.blocks.find(b => b.itemId === itemId && b.id === fixed?.id) ??
       state.schedule.blocks.find(b => b.itemId === itemId)
     requireRule(block, '无法找到此前的时间，请手动修改')
@@ -118,7 +118,7 @@ export function cancel(state: State, itemId: string, now: number, remove = false
 export function restoreCancelled(state:State,itemId:string):void {
   const item=findItem(state,itemId)
   requireRule(item.status==='CANCELLED' && !state.deleted[itemId],'仅可恢复已取消的事项')
-  if (item.kind==='FIXED') {
+  if (item.kind==='FIXED' && !item.pendingTime) {
     const fixed=state.schedule.blocks.find(b=>b.itemId===itemId && b.mobility==='IMMUTABLE')
     requireRule(fixed,'原时间已不存在')
     fixed.status='ACTIVE'

@@ -1,3 +1,4 @@
+import { pendingOnDay, timeHint } from './Pending'
 import type { Block, Item, Snapshot, Step } from './Contracts'
 import type { State } from './State'
 import { calendar, dateKey, weekNo, weekday, monday, ms, at, inDay, minuteOf, hm, MINUTE, live, occupied } from './Time'
@@ -121,11 +122,11 @@ export function tasks(s:Snapshot,now:number,filter=0,q='',related=''):TaskRow[] 
     const due=i.deadlineAt ? ms(i.deadlineAt) : Infinity
     const left=due-now,urgent=left<=2*86400000 && live(i.status)
     if (filter===1 && !urgent) continue
-    const missing=i.kind==='FIXED'?0:Math.max(0,remaining(i)-executionMinutes(s,i.id,now))
-    if (filter===3 && missing<=0) continue
+    const missing=i.kind==='FIXED'||i.pendingTime?0:Math.max(0,remaining(i)-executionMinutes(s,i.id,now))
+    if (filter===3 && missing<=0 && !i.pendingTime) continue
     const risk=next?.status==='BLOCKED'?'需处理':urgent?left<0?'已逾期':dateKey(due,zone)===today?'今天截止':'即将截止':''
     const time=next ? (dateKey(ms(next.startAt),zone)===today?'今天':md(dateKey(ms(next.startAt),zone)))+' '+
-      timeLabel(next,zone):i.deadlineAt ? dateTime(due,zone)+' 截止':live(i.status)&&i.kind!=='FIXED'?'尚未安排':''
+      timeLabel(next,zone):i.pendingTime?timeHint(i.pendingTime):i.deadlineAt ? dateTime(due,zone)+' 截止':live(i.status)&&i.kind!=='FIXED'?'尚未安排':''
     const meta=[time,i.location || name].filter(Boolean).join('  ·  ')
     const free=allDays.reduce((sum,d)=>sum+Math.min(d.budget,minutes(d.windows.map(w=>(
       {start:w.start,end:Math.max(w.start,Math.min(w.end,due))})))),0)
@@ -180,6 +181,7 @@ export function timelineNotes(s:Snapshot,blocks:Block[],start:number,end:number)
 }
 
 export interface DayView {
+  untimed:Item[]
   day:string
   heading:string
   blocks:Block[]
@@ -199,9 +201,11 @@ export function dayView(state:State,now:number,selected:string):DayView {
   const due=upcoming ? Math.ceil((ms(upcoming.startAt)-now)/MINUTE) : 0
   const done=state.completions.filter(e=>!e.stepId && !e.revokedAt && e.completedAt>=a && e.completedAt<z).length
   const need=tasks(s,now).filter(r=>r.urgent||r.missing>0||r.risk==='需处理')
-  return {day,heading:[dayTitle(day),teachingWeek(s,day)].filter(Boolean).join('  ·  '),blocks,upcoming,
+  const untimed=pendingOnDay(s,day)
+  return {day,untimed,heading:[dayTitle(day),teachingWeek(s,day)].filter(Boolean).join('  ·  '),blocks,upcoming,
     countdown:upcoming?(due<=0?'进行中':duration(due)+'后开始'):'',done,
-    pending:new Set(blocks.filter(b=>b.source!=='COURSE').map(b=>b.itemId)).size,
+    pending:new Set(blocks.filter(b=>b.source!=='COURSE').map(b=>b.itemId)
+      .concat(untimed.filter(i=>i.kind!=='COURSE').map(i=>i.id))).size,
     available:availableMinutes(s,Math.max(a,now),z),need:day===dateKey(now,zone)?need:[],
     notes:timelineNotes(s,blocks,Math.max(a,now),z)}
 }

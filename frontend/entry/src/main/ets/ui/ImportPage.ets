@@ -154,7 +154,7 @@ export struct ImportPage {
                   press:()=>this.flow.input('',this.flow.record.images,this.flow.record.referenceAt)})
               }
             }.height(32).width('100%')
-            TextArea({text:this.flow.record.text,placeholder:'输入通知、课程或想完成的目标…'})
+            TextArea({text:this.flow.record.text,placeholder:'输入通知、课表或一句待办，如“交表”…'})
               .fontSize(16).fontColor(TEXT).backgroundColor(BG).borderRadius(13).padding(12).height(156)
               .border({width:0.6,color:LINE}).maxLength(18000)
               .onChange((value:string)=>this.flow.input(value,this.flow.record.images,this.flow.record.referenceAt))
@@ -195,6 +195,10 @@ export struct ImportPage {
         }
         if (this.flow.error) {
           Text(this.flow.error).fontColor(DANGER).fontSize(14).width('100%')
+        }
+        if ((this.flow.record.text.trim() || this.flow.record.images.length) && !this.flow.busy && !this.saving) {
+          Button(this.flow.record.images.length?'保留原图，直接导入日程':'按原文直接导入日程').height(38).fontColor(INK).fontSize(14)
+            .backgroundColor(Color.Transparent).onClick(()=>this.flow.simple())
         }
         MainButton({label:this.flow.busy || (this.saving?'正在读取图片':this.flow.error?'重试识别':'开始识别'),
           loading:!!this.flow.busy || this.saving,active:!!this.flow.record.text.trim() || this.flow.record.images.length>0,

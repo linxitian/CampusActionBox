@@ -1,11 +1,12 @@
 import { Model, uuid, action } from './Model'
 import { snapshot, copy, DraftRecord, State, Action } from '../domain/State'
 import { Draft, PlanRequest, Item, Ambiguity } from '../domain/Contracts'
-import { isManual, confirmDraft, previewRequest, draftItems, previewRows, DiffRow } from '../domain/Draft'
+import { isManual, onlyUntimed, repeatSource, confirmDraft, previewRequest, draftItems, previewRows, DiffRow } from '../domain/Draft'
 import { devicePlan } from '../data/Device'
 import { improve, solveChecked, Solution } from '../domain/Horizon'
 import { validatePlan } from '../domain/Planner'
 import { requireRule } from '../domain/Rules'
+import { pendingItems, partialDraft, textDraft, upgradePreview } from '../domain/Pending'
 import { calibrate } from '../domain/Calibration'
 import { ImportStage, ImportStageId, stageLabel } from '../domain/ImportProgress'
 
@@ -68,7 +69,12 @@ export class ImportFlow {
     if (this.busy || (text===this.record.text && ref===this.record.referenceAt &&
       JSON.stringify(images)===JSON.stringify(this.record.images))) return
     const next=copy(this.record)
-    if (images.length || text.trim()) next.manualPlan=false
+    if (images.length || text.trim()) {
+      next.manualPlan=false
+      next.supplement=false
+      next.keepSourceImage=false
+      next.repeatedSource=false
+    }
     next.text=text
     next.images=images
     next.referenceAt=ref
@@ -108,23 +114,38 @@ export class ImportFlow {
 
   async propose(d:Draft):Promise<void> {
     d.plan=null
-    if ((!d.operations.length && !isManual(this.record)) || d.ambiguities.some(a=>a.blocking)) return
+    d.planDeferred=false
+    if (onlyUntimed(d) || (!d.operations.length && !isManual(this.record)) || d.ambiguities.some(a=>a.blocking)) return
     const req=previewRequest(this.vm.data,d,Date.now(),uuid())
-    const first=await solveChecked(req,(r:PlanRequest)=>this.vm.client.plan(r),devicePlan)
-    await this.wider(d,first)
+    try {
+      const first=await solveChecked(req,(r:PlanRequest)=>this.vm.client.plan(r),devicePlan)
+      await this.wider(d,first)
+    } catch(err) {
+      if (!d.operations.length) throw err as Error
+      d.plan=null
+      d.planDeferred=true
+    }
   }
   async wider(d:Draft,solution:Solution):Promise<void> {
     const selected=await improve(solution,(r:PlanRequest)=>this.vm.client.plan(r),devicePlan,
       uuid,()=>this.vm.schedule.revision===d.baseRevision)
     d.plan=selected.result
+    d.planDeferred=false
   }
 
   async review(d:Draft,newResponse:boolean=false):Promise<boolean> {
+    if (onlyUntimed(d)) {
+      d.plan=null
+      if (d.baseRevision===this.vm.schedule.revision)return false
+      d.baseRevision=this.vm.schedule.revision
+      return true
+    }
     if (!d.operations.length && !isManual(this.record)) {
       d.plan=null
       return false
     }
     if (d.ambiguities.some(a=>a.blocking)) return false
+    if (!newResponse && d.planDeferred && !d.plan && d.operations.length && d.baseRevision===this.vm.schedule.revision)return false
     if (d.baseRevision!==this.vm.schedule.revision || !d.plan) {
       d.baseRevision=this.vm.schedule.revision
       await this.propose(d)
@@ -159,7 +180,53 @@ export class ImportFlow {
       this.record=prior
       await this.save()
     }
+    const d=copy(this.record.draft)
+    if (d && upgradePreview(this.vm.data,d,uuid)) {
+      await this.review(d)
+      await this.accept(d,false)
+    }
     this.vm.go('preview')
+  }
+
+  async simple():Promise<void> {
+    const text=this.record.text.trim()
+    if (this.busy || (!text && !this.record.images.length)) return
+    this.busy='正在整理日程'
+    this.error=''
+    const generation=this.generation
+    try {
+      await this.save()
+      const hash=await this.vm.client.hash(this.record)
+      const d=textDraft(this.vm.data,text,uuid(),uuid(),this.record.images.length)
+      if(generation!==this.generation)return
+      const next=copy(this.record)
+      next.hash=hash
+      next.repeatedSource=repeatSource(this.vm.data,hash)
+      next.keepSourceImage=!!next.images.length
+      this.record=next
+      await this.accept(d,!!this.draft)
+      this.changed=false
+      if (this.vm.path.getAllPathName().slice(-1)[0]!=='preview')this.vm.go('preview')
+    } catch(e) {this.error=(e as Error).message || '请检查输入'}
+    finally {if(generation===this.generation)this.busy=''}
+  }
+
+  async supplement(id:string=''):Promise<void> {
+    if (this.busy)return
+    const items=pendingItems(this.vm.schedule,id?[]:this.vm.data.options.hiddenPending).filter(i=>!id || i.id===id)
+    if (!items.length)return
+    try {
+      await this.save()
+      this.load()
+      this.record.manualPlan=false
+      this.record.supplement=true
+      this.busy='正在读取日程'
+      const d=partialDraft(this.vm.data,items,uuid())
+      await this.propose(d)
+      await this.accept(d,false)
+      this.vm.go('preview')
+    } catch(e) {this.vm.failure(e as Error)}
+    finally {this.busy=''}
   }
 
   async accept(d:Draft,remember:boolean):Promise<void> {
@@ -183,29 +250,35 @@ export class ImportFlow {
       await this.save()
       const hash=await this.vm.client.hash(this.record)
       if (generation!==this.generation) return
-      const previous=this.vm.data.sources.find(src=>src.hash===hash)
-      if (previous && this.vm.schedule.items.some(i=>this.vm.data.sourceIds[i.id]===previous.id &&
-        !this.vm.data.deleted[i.id])) throw Error('这份内容已导入，可在任务或课表中查看')
       const req=snapshot(this.vm.data,Date.now())
       const id=uuid()
       this.setStage('RECOGNIZING','正在识别')
-      const d=await this.vm.client.analyze(this.record,req,id,(s:ImportStage)=>{
+      let d=await this.vm.client.analyze(this.record,req,id,(s:ImportStage)=>{
         if (generation!==this.generation || s.id==='DONE') return
         this.setStage(s.id,s.label)
       })
       if (generation!==this.generation) return
       requireRule(d.baseRevision===req.revision && (!d.plan || d.plan.requestId===id),'识别版本不匹配，请重试')
+      const asSource=!d.operations.length && !d.ambiguities.some(q=>!!q.courseChange)
+      if(asSource) {
+        const original=textDraft(this.vm.data,this.record.text,d.id,uuid(),this.record.images.length)
+        original.notices=['未识别到具体安排，已按原内容保留。'].concat(original.notices ?? [])
+        d=original
+      }
+      upgradePreview(this.vm.data,d,uuid)
       const calibrated=calibrate(this.vm.data,d)
-      if (calibrated || (!d.plan && d.operations.length && !d.ambiguities.some(a=>a.blocking))) {
+      if (!onlyUntimed(d) && (calibrated || (!d.plan && d.operations.length && !d.ambiguities.some(a=>a.blocking)))) {
         this.setStage('PLANNING','正在结合已有日程规划')
       }
       const updated=await this.review(d,true)
       if (generation!==this.generation) return
       const next=copy(this.record)
       next.hash=hash
+      next.repeatedSource=repeatSource(this.vm.data,hash)
+      next.keepSourceImage=asSource && !!next.images.length
       this.record=next
       await this.accept(d,false)
-      this.changed=updated && !calibrated
+      this.changed=updated && !calibrated && d.baseRevision!==req.revision
       this.setStage('DONE','预览生成完成')
       if (this.vm.path.getAllPathName().slice(-1)[0]==='import') this.vm.go('preview')
       else this.vm.notify('导入预览已保存')
@@ -242,6 +315,15 @@ export class ImportFlow {
     finally {this.busy=''}
   }
 
+  async planItem(id:string):Promise<void> {
+    await this.modify((d:Draft)=>{
+      const i=draftItems(d).find(v=>v.id===id)
+      if(!i || !i.pendingTime || !['FLEXIBLE','PROJECT'].includes(i.kind))return
+      i.pendingTime=null
+      if(!i.estimatedMinutes)i.estimatedMinutes=i.remainingMinutes=Math.min(30,this.vm.schedule.preferences.preferredSessionMinutes)
+    })
+  }
+
   async adjust():Promise<void> {
     if (this.busy || !this.draft || !this.instruction.trim()) return
     const old=copy(this.draft)
@@ -251,19 +333,18 @@ export class ImportFlow {
     try {
       const req=snapshot(this.vm.data,Date.now())
       if (old.baseRevision!==req.revision) {
+        // A tick or unrelated edit should not eat a typed instruction. Each target
+        // still has an expected revision, checked by both overlay implementations.
         old.baseRevision=req.revision
-        await this.propose(old)
-        old.draftRevision++
-        await this.accept(old,false)
-        this.changed=true
-        return
+        old.plan=null
       }
       const requestId=uuid()
       const d=await this.vm.client.refine(old,req,this.instruction.trim(),requestId)
       if (generation!==this.generation) return
       requireRule(d.id===old.id && d.draftRevision===old.draftRevision+1 && (!d.plan || d.plan.requestId===requestId),
         '草稿已变化，未应用旧结果')
-      this.changed=await this.review(d,true)
+      await this.review(d,true)
+      this.changed=d.baseRevision!==req.revision
       if (generation!==this.generation) return
       this.highlights=d.operations.filter((o,j)=>JSON.stringify(o)!==JSON.stringify(old.operations[j]))
         .map((o)=>JSON.stringify(o))
@@ -339,20 +420,24 @@ export class ImportFlow {
       }
       const record=copy(this.record)
       const count=draftItems(d).length
-      const saved=count?'已保存 '+count+' 项内容':'已更新日程'
+      const pending=draftItems(d).filter(i=>(i.pendingTime || i.pendingCourses?.length) &&
+        !this.vm.data.options.hiddenPending?.includes(i.id)).length
+      const saved=count?(record.supplement?'已更新 ':'已保存 ')+count+' 项'+
+        (pending?'，其中 '+pending+' 项信息待定':''):'已更新日程'
       const a=action(this.vm.data,d.operations.length?'IMPORT':'MANUAL_PLAN',d.operations.length?
         saved+(this.rows.length?'，调整 '+this.rows.length+' 个时段':''):'已应用新的规划',record.id,'INITIAL')
       a.draftId=record.id
       a.draftVersion=record.version
-      a.plan=d.plan!
+      if (d.plan) a.plan=d.plan
       this.busy='正在保存'
       const ok=await this.vm.commit(a,(state:State,cmd:Action)=>confirmDraft(state,cmd,record),false)
       if (!ok) return
       this.vm.path.clear()
       this.vm.select(0)
-      this.vm.notify(a.description,a.id,a.id)
+      this.vm.notify(pending?'已保存，'+pending+' 项信息待定，补全后可完整生效。':a.description,
+        a.id,pending?'untimed':a.id)
       this.load()
-      if (!this.vm.data.options.keepImages) {
+      if (!this.vm.data.options.keepImages && !record.keepSourceImage) {
         for (const path of record.images) await this.vm.client.removeImage(path).catch(()=>{})
       }
     } catch (e) {this.error=(e as Error).message || '预览已过期，请重新核对'}

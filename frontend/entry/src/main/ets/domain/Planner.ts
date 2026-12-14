@@ -49,7 +49,7 @@ function problem(request:PlanRequest):Problem {
   requireRule(start<end && end-start<=43200*MINUTE,'规划时间范围不正确')
   const ids=new Set(request.affectedItemIds)
   const accepted=(id:string):boolean=>!ids.size || ids.has(id)
-  const active=new Map(s.items.filter(i=>live(i.status) && ['FLEXIBLE','PROJECT'].includes(i.kind)).map(i=>[i.id,i]))
+  const active=new Map(s.items.filter(i=>live(i.status) && !i.pendingTime && ['FLEXIBLE','PROJECT'].includes(i.kind)).map(i=>[i.id,i]))
   const movable=s.blocks.filter(b=>accepted(b.itemId) && active.has(b.itemId) && b.status==='ACTIVE' &&
     b.mobility==='MOVABLE' && ms(b.startAt)>=ms(s.now) && ms(b.endAt)<=end)
   const omit=new Set(movable.map(b=>b.id))

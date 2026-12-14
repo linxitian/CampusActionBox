@@ -1,11 +1,12 @@
-import type { Item, Step, CourseRule, Draft, UpsertStep } from './Contracts'
+import type { Item, Step, PendingCourse, Draft, UpsertStep } from './Contracts'
 import type { State } from './State'
 import { policy, newBlock } from './State'
 import { draftItems,draftRules,draftSteps,draftBlocks,editDependencies } from './Draft'
 import { removeStep } from './Lifecycle'
 import { requireRule } from './Rules'
-import { iso, live, occupied, ms } from './Time'
-import { parseTime,localInput } from './Views'
+import { bindSlot, previewTerms } from './Pending'
+import { at, hm, iso, live, occupied, ms } from './Time'
+import { parseTime,parseHM,localInput } from './Views'
 
 export interface Fields {
   id:string
@@ -60,7 +61,8 @@ export function editData(state:State,itemId:string,child:string,newId:string,d?:
   const step=(d?draftSteps(d,itemId):s.steps).find(x=>x.id===child && x.itemId===itemId)
   const adding=child==='addStep'
   const rules=d?draftRules(d,itemId):s.courseRules.filter(r=>r.itemId===itemId)
-  const rule=rules.find(r=>r.id===child) ?? rules[0]
+  const rule=rules.find(r=>r.id===child) ?? item.pendingCourses?.find(r=>r.id===child) ??
+    rules[0] ?? item.pendingCourses?.[0]
   const b=(d?draftBlocks(d,itemId):s.blocks).find(x=>x.itemId===itemId && occupied(x))
   const x=step ?? item
   const session=adding?policy(p):x.sessionPolicy
@@ -72,7 +74,7 @@ export function editData(state:State,itemId:string,child:string,newId:string,d?:
   f.title=adding?'':x.title
   f.description=adding?'':x.description
   f.priority=String(item.prioritySource==='USER'?item.priority:item.importance ?? item.priority)
-  f.location=rule?.location ?? item.location ?? ''
+  f.location=rule?rule.location ?? '':item.location ?? ''
   f.course=item.relatedCourseId ?? ''
   f.lead=item.reminderMinutes==null?'':String(item.reminderMinutes)
   f.duration=adding?'':String(x.estimatedMinutes ?? '')
@@ -88,12 +90,18 @@ export function editData(state:State,itemId:string,child:string,newId:string,d?:
   const hint=d?.ambiguities.find(a=>a.targetId===item.id && a.field==='endAt')?.proposedValue
   f.start=b?localInput(ms(b.startAt),p.timezone):hint?localInput(ms(hint),p.timezone):''
   f.end=b?localInput(ms(b.endAt),p.timezone):''
+  const partial=item.pendingTime
+  if (partial) {
+    f.start=[partial.localDate,partial.startMinute!==null?hm(partial.startMinute):''].filter(Boolean).join(' ')
+    f.end=partial.endMinute!==null?hm(partial.endMinute):''
+  }
   f.teacher=rule?.teacher ?? ''
   f.weekday=String(rule?.weekday ?? '')
   f.first=String(rule?.startPeriod ?? '')
   f.last=String(rule?.endPeriod ?? '')
   f.weeks=rule?.weeks.join(',') ?? ''
-  f.term=s.semesters.find(t=>t.id===rule?.semesterId)?.id || state.options.termId || s.semesters[0]?.id || ''
+  const terms=previewTerms(s,d)
+  f.term=rule?.semesterId || d?.calendar?.id || state.options.termId || terms[0]?.id || ''
   f.predecessors=(d?d.dependencies:s.dependencies).filter(e=>e.successorId===f.stepId).map(e=>e.predecessorId)
   return f
 }
@@ -117,9 +125,10 @@ export function parseWeeks(raw:string,limit:number):number[] {
 }
 
 function updateWork(x:Item|Step,f:Fields,zone:string):void {
-  const est=numberField(f.duration,1,525600,'预计分钟')
+  const unplanned='kind' in x && !!x.pendingTime
+  const est=unplanned && !f.duration.trim()?null:numberField(f.duration,1,525600,'预计分钟')
   x.estimatedMinutes=est
-  x.remainingMinutes=f.remaining.trim()?numberField(f.remaining,1,525600,'剩余分钟'):est
+  x.remainingMinutes=f.remaining.trim() && est?numberField(f.remaining,1,525600,'剩余分钟'):est
   x.deadlineAt=f.deadline.trim()?iso(parseTime(f.deadline,zone)):null
   x.earliestStartAt=f.earliest.trim()?iso(parseTime(f.earliest,zone)):null
   x.executionWindows=f.windows.trim()?f.windows.trim().split(/\n+/).map(line=>{
@@ -182,30 +191,55 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
   } else {
     item.title=f.title.trim()
     item.description=f.description
-    item.location=f.location.trim() || null
+    if(item.kind!=='COURSE' || (d?draftRules(d,item.id):s.courseRules.filter(r=>r.itemId===item.id)).length+
+      (item.pendingCourses?.length ?? 0)<=1)item.location=f.location.trim() || null
     item.reminderMinutes=f.lead.trim()?numberField(f.lead,-1,43200,'提醒提前量'):null
     if (item.kind==='FIXED') {
-      const a=parseTime(f.start,p.timezone),z=parseTime(f.end,p.timezone)
-      requireRule(a<z && (!d || z>now),'请填写有效的起止时间')
       const old=(d?draftBlocks(d,item.id):s.blocks).find(b=>b.itemId===item.id && occupied(b))
-      if (old) {old.startAt=iso(a);old.endAt=iso(z)}
-      else {
-        const b=newBlock(newId,item,a,z)
-        if (d) d.operations.push({op:'UPSERT_BLOCK',value:b,expectedRevision:null})
-        else s.blocks.push(b)
+      const start=f.start.trim(),end=f.end.trim()
+      const day=start.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
+      const clock=start.slice(day.length).trim()
+      const from=clock?parseHM(clock):null
+      const to=end && !end.includes('-')?(end==='24:00'?1440:parseHM(end)):null
+      if(!old && (!day || from===null || !end && !item.pendingTime?.minutes)) {
+        if(day) at(day,0,p.timezone)
+        requireRule(!end || to!==null,'只需填写结束钟点，或补全开始时间')
+        item.pendingTime={localDate:day||null,startMinute:from,endMinute:to,
+          minutes:to===null?item.pendingTime?.minutes ?? null:null,relativeDay:day?null:item.pendingTime?.relativeDay ?? null}
+      } else {
+        const a=parseTime(start,p.timezone)
+        const z=to!==null?at(day,to,p.timezone):end?parseTime(end,p.timezone):
+          a+item.pendingTime!.minutes!*60000
+        requireRule(a<z && (!d || z>now),'请填写有效的起止时间')
+        if (old) {old.startAt=iso(a);old.endAt=iso(z)}
+        else {
+          const b=newBlock(newId,item,a,z)
+          if (d) d.operations.push({op:'UPSERT_BLOCK',value:b,expectedRevision:null})
+          else s.blocks.push(b)
+        }
+        delete item.pendingTime
       }
     } else if (item.kind==='COURSE') {
-      const term=s.semesters.find(t=>t.id===f.term)
-      requireRule(term,'请先在设置中维护学期与节次')
-      const first=numberField(f.first,1,99,'开始节次')
-      const last=numberField(f.last,first,99,'结束节次')
-      const r=(d?draftRules(d,item.id):s.courseRules).find(r=>r.id===f.ruleId)
-      const rule:CourseRule={id:r?.id ?? newId,itemId:item.id,semesterId:term.id,teacher:f.teacher.trim()||null,
-        weekday:numberField(f.weekday,1,7,'星期'),weeks:parseWeeks(f.weeks,term.weekCount),startPeriod:first,
-        endPeriod:last,location:item.location,revision:r?.revision ?? 1}
-      if (r) Object.assign(r,rule)
-      else if (d) d.operations.push({op:'UPSERT_COURSE_RULE',value:rule,expectedRevision:null})
-      else s.courseRules.push(rule)
+      const term=previewTerms(s,d).find(t=>t.id===f.term)
+      const r=(d?draftRules(d,item.id):s.courseRules).find(r=>r.id===f.ruleId && r.itemId===item.id)
+      const original=item.pendingCourses?.find(v=>v.id===f.ruleId)
+      const first=f.first.trim()?numberField(f.first,1,99,'开始节次'):null
+      const last=f.last.trim()?numberField(f.last,first ?? 1,99,'结束节次'):first
+      const slot:PendingCourse={id:r?.id ?? original?.id ?? newId,semesterId:f.term || null,teacher:f.teacher.trim()||null,
+        weekday:f.weekday.trim()?numberField(f.weekday,1,7,'星期'):null,
+        weeks:f.weeks.trim()?parseWeeks(f.weeks,53):[],startPeriod:first,endPeriod:last,
+        location:f.location.trim()||null,parity:f.weeks.trim()?null:original?.parity ?? null}
+      const rule=bindSlot(item.id,slot,term)
+      if(rule) {
+        if (r) Object.assign(r,rule,{revision:r.revision})
+        else if (d) d.operations.push({op:'UPSERT_COURSE_RULE',value:rule,expectedRevision:null})
+        else s.courseRules.push(rule)
+        if(original) item.pendingCourses=item.pendingCourses?.filter(p=>p.id!==original.id)
+      } else {
+        requireRule(!r,'该课次已有准确时间，请核对学期、上课周次和节次')
+        if(original) Object.assign(original,slot)
+        else item.pendingCourses=(item.pendingCourses ?? []).concat([slot])
+      }
     } else {
       item.relatedCourseId=f.course || null
       const priority=numberField(f.priority,0,100,'重要程度')
@@ -217,6 +251,10 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
       const old=item.estimatedMinutes
       const before=item.remainingMinutes
       updateWork(item,f,p.timezone)
+      if(item.pendingTime && (item.deadlineAt || item.earliestStartAt || item.executionWindows?.length)) {
+        delete item.pendingTime
+        if(!item.estimatedMinutes)item.estimatedMinutes=item.remainingMinutes=Math.min(30,p.preferredSessionMinutes)
+      }
       if (steps.length && old!==item.estimatedMinutes) {
         const completed=steps.filter(x=>x.status==='COMPLETED').reduce((n,x)=>n+x.estimatedMinutes,0)
         splitMinutes(steps.filter(x=>live(x.status)),item.estimatedMinutes!-completed)

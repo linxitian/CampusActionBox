@@ -1,6 +1,6 @@
 import { Model, action, uuid } from '../app/Model'
 import { State, copy, preferences } from '../domain/State'
-import { AvailabilityRule,Ambiguity,Preferences,PreferenceResult, Semester } from '../domain/Contracts'
+import { AvailabilityRule,Ambiguity,CalendarHint,Preferences,PreferenceResult, Semester } from '../domain/Contracts'
 import { compactRules,ruleFields,applyWindow,applyPrefs,descriptionOf,WindowFields,RuleGroup,
   saveTerm,semester,periodText } from '../domain/Settings'
 import { DAYS } from '../domain/Views'
@@ -23,14 +23,15 @@ export struct TermPage {
 
   aboutToAppear():void {
     const terms=this.vm.schedule.semesters
-    this.setTerm(terms.find(t=>t.id===this.vm.data.options.termId) ?? terms[0])
+    const partial=this.vm.schedule.pendingCalendars
+    this.setTerm(partial?.length===1?partial[0]:terms.find(t=>t.id===this.vm.data.options.termId) ?? terms[0])
     this.base=this.vm.schedule.revision
   }
-  setTerm(t?:Semester):void {
+  setTerm(t?:Semester|CalendarHint):void {
     this.sid=t?.id ?? uuid()
-    this.label=t?.name ?? ''
+    this.label=t?.name ?? '本学期'
     this.date=t?.week1Monday ?? ''
-    this.count=t?String(t.weekCount):''
+    this.count=t?.weekCount?String(t.weekCount):''
     this.periods=periodText(t)
     this.error=''
   }
@@ -59,6 +60,9 @@ export struct TermPage {
             EntryField({label:'教学周总数',value:this.count,hint:'1 至 53',numeric:true,change:(v:string)=>{this.count=v}})
           }.width('100%').padding(16).borderRadius(18).backgroundColor(CARD)
           Column({space:10}) {
+            if(this.vm.schedule.items.some(i=>i.pendingCourses?.length)) {
+              Text('保存后会为能够对应到这个学期的课次补全时间。').fontSize(14).fontColor(INK).width('100%')
+            }
             Text('每日节次').fontSize(18).fontWeight(FontWeight.Bold).fontColor(TEXT).width('100%')
             Text('依次输入学校的实际时间，每行代表一节。课程的起止节次会引用这里的时间。')
               .fontSize(14).fontColor(SUB).lineHeight(21).width('100%')

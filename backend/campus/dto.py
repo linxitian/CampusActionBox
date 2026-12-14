@@ -36,6 +36,8 @@ class Item(Wire):
     executionWindows: list[Interval] | None = None
     reminderMinutes: Annotated[int, Field(ge=-1, le=43200)] | None = None
     importance: Annotated[int, Field(ge=0, le=100)] | None = None
+    pendingCourses: list[PendingCourse] | None = None
+    pendingTime: PendingTime | None = None
 
 class Step(Wire):
     id: Annotated[str, Field(min_length=1, max_length=128)]
@@ -134,6 +136,7 @@ class Snapshot(Wire):
     semesters: list[Semester]
     courseRules: list[CourseRule]
     courseExceptions: list[CourseException]
+    pendingCalendars: list[CalendarHint] | None = None
     dailyUsage: list[DailyUsage] | None = None
 
 class Ambiguity(Wire):
@@ -229,6 +232,9 @@ class Draft(Wire):
     ambiguities: list[Ambiguity]
     plan: PlanResult | None
     summary: str
+    calendar: CalendarHint | None = None
+    inferredWeekCount: bool | None = None
+    planDeferred: bool | None = None
     temporaryPreferences: Preferences | None = None
     notices: list[str] | None = None
     autoEstimateItemIds: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = None
@@ -313,6 +319,32 @@ class Capabilities(Wire):
     maxImages: Annotated[int, Field(ge=1)]
     maxImageBytes: Annotated[int, Field(ge=1)]
     maxHorizonDays: Annotated[int, Field(ge=1)]
+
+class PendingCourse(Wire):
+    id: Annotated[str, Field(min_length=1, max_length=128)]
+    semesterId: Annotated[str, Field(min_length=1, max_length=128)] | None
+    weekday: Annotated[int, Field(ge=1, le=7)] | None
+    startPeriod: Annotated[int, Field(ge=1, le=99)] | None
+    endPeriod: Annotated[int, Field(ge=1, le=99)] | None
+    weeks: list[Annotated[int, Field(ge=1, le=53)]]
+    parity: Literal['odd', 'even', 'all'] | None
+    teacher: str | None
+    location: str | None
+
+class PendingTime(Wire):
+    localDate: date | None
+    startMinute: Annotated[int, Field(ge=0, le=1439)] | None
+    endMinute: Annotated[int, Field(ge=0, le=1440)] | None
+    minutes: Annotated[int, Field(ge=1, le=1440)] | None
+    relativeDay: Annotated[str, Field(max_length=32)] | None
+
+class CalendarHint(Wire):
+    id: Annotated[str, Field(min_length=1, max_length=128)]
+    name: Annotated[str, Field(min_length=1)]
+    week1Monday: date | None
+    timezone: Annotated[str, Field(min_length=1)]
+    weekCount: Annotated[int, Field(ge=1, le=53)] | None
+    periods: list[Period]
 
 class DailyUsage(Wire):
     localDate: date

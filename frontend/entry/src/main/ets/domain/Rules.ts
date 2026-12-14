@@ -1,5 +1,5 @@
 import type { Snapshot, Item, Step, Block, Preferences } from './Contracts'
-import { at, ms, live, weekday, courseDay, courses, overlaps, occupied, iso, DAY } from './Time'
+import { at, dateKey, ms, live, weekday, courseDay, courses, overlaps, occupied, iso, DAY } from './Time'
 import type { State } from './State'
 
 export function requireRule(ok: unknown, message: string): asserts ok {
@@ -77,16 +77,19 @@ export function assertDomain(s: Snapshot): void {
   unique(s.items.map(i => i.id))
   unique(s.steps.map(i => i.id))
   unique(s.blocks.map(b => b.id))
-  unique(s.semesters.map(v => v.id))
-  unique(s.courseRules.map(v => v.id))
+  const calendars=[...s.semesters,...(s.pendingCalendars ?? [])]
+  unique(calendars.map(v=>v.id))
+  unique(s.courseRules.map(v=>v.id).concat(s.items.flatMap(i=>(i.pendingCourses ?? []).map(r=>r.id))))
   unique(s.courseExceptions.map(v => v.id))
   assertPreferences(s.preferences)
   const items = new Map(s.items.map(i => [i.id, i]))
   const steps = new Map(s.steps.map(i => [i.id, i]))
-  for (const t of s.semesters) {
-    requireRule(t.name.trim() && weekday(t.week1Monday) === 1 && t.weekCount >= 1 && t.weekCount <= 53,
+  for (const t of calendars) {
+    requireRule(t.name.trim() && (!t.week1Monday || weekday(t.week1Monday) === 1) &&
+      (t.weekCount === null || t.weekCount >= 1 && t.weekCount <= 53),
       '请填写学期名称、第一周的周一和总周数')
-    at(t.week1Monday, 0, t.timezone)
+    if(t.week1Monday) at(t.week1Monday, 0, t.timezone)
+    else dateKey(ms(s.now),t.timezone)
     let n = 0, end = 0
     for (const p of t.periods.slice().sort((a,b) => a.periodNo - b.periodNo)) {
       requireRule(p.periodNo > n && p.startMinute >= end && p.startMinute < p.endMinute && p.endMinute <= 1440,
@@ -102,10 +105,22 @@ export function assertDomain(s: Snapshot): void {
     requireRule(['COURSE','FIXED','FLEXIBLE','PROJECT'].includes(i.kind), '事项数据不完整')
     requireRule(i.priority >= 0 && i.priority <= 100 && (i.importance ?? 50) >= 0 &&
       (i.importance ?? 50) <= 100, '重要程度应在 0 到 100 之间')
-    if (i.kind === 'FIXED' && live(i.status)) {
-      requireRule(s.blocks.filter(b => b.itemId === i.id && occupied(b)).length === 1, '请为安排补充准确的起止时间')
+    if (i.pendingTime) {
+      requireRule(i.kind!=='COURSE' && !s.blocks.some(b=>b.itemId===i.id && occupied(b)),'时间待定的日程不能占用执行时段')
+      if(i.pendingTime.localDate) at(i.pendingTime.localDate,0,s.preferences.timezone)
     }
-    if (i.kind === 'COURSE' && live(i.status)) requireRule(s.courseRules.some(r => r.itemId === i.id), '请先补充课程节次和周次')
+    if (i.kind === 'FIXED' && live(i.status)) {
+      requireRule(s.blocks.filter(b=>b.itemId===i.id && occupied(b)).length===(i.pendingTime?0:1),
+        '请核对活动时间，待补活动不能同时占用时段')
+    }
+    for(const r of i.pendingCourses ?? []) {
+      requireRule(i.kind==='COURSE' && (!r.semesterId || calendars.some(t=>t.id===r.semesterId)) &&
+        (!r.endPeriod || !r.startPeriod || r.startPeriod<=r.endPeriod) &&
+        r.weeks.every(w=>Number.isInteger(w) && w>=1 && w<=53) && new Set(r.weeks).size===r.weeks.length,
+        '请核对待补的课程、周次和节次')
+    }
+    if (i.kind === 'COURSE' && live(i.status)) requireRule(i.pendingCourses?.length ||
+      s.courseRules.some(r=>r.itemId===i.id),'课程缺少可编辑的课次')
   }
   for (const step of s.steps) {
     checkWork(step)

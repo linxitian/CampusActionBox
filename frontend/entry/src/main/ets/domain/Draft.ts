@@ -5,6 +5,7 @@ import type {
 import { snapshot, copy } from './State'
 import type { DraftRecord, State, Action } from './State'
 import { equal } from './Changes'
+import { applyCalendar } from './Pending'
 import { cancel, removeStep } from './Lifecycle'
 import { requireRule, assertDomain } from './Rules'
 import { applyPlan, validatePlan } from './Planner'
@@ -55,6 +56,7 @@ export function overlay(state:State,draft:Draft,now:number):State {
   requireRule(!draft.ambiguities.some(a=>a.blocking),'还有需要核对的字段')
   const result=copy(state)
   const s=result.schedule
+  applyCalendar(result,draft)
   const seen=new Set<string>()
   for (const o of draft.operations) {
     const k=('targetType' in o?o.targetType:o.op.slice(7))+':'+('targetId' in o?o.targetId:o.value.id)
@@ -65,7 +67,9 @@ export function overlay(state:State,draft:Draft,now:number):State {
         const v=(o as UpsertItem).value
         const old=s.items.find(x=>x.id===v.id)
         requireRule(v.status==='PENDING' && !old || old && live(old.status) && v.status===old.status &&
-          old.kind===v.kind,'不能通过识别更改完成状态或类别')
+          (old.kind===v.kind || old.kind==='FLEXIBLE' && v.kind==='FIXED' && old.pendingTime && !v.pendingTime &&
+          !s.steps.some(x=>x.itemId===v.id) && draftBlocks(draft,v.id).some(b=>b.mobility==='IMMUTABLE')),
+          '不能通过识别更改完成状态或类别')
         upsert(s.items,v,o.expectedRevision)
         break
       }
@@ -136,29 +140,51 @@ export function isManual(record:DraftRecord):boolean {
   return record.manualPlan ?? (!record.images.length && !record.text && !record.hash)
 }
 
+// Untimed imports are a real transaction, independent of any solver response.
+export function onlyUntimed(d:Draft):boolean {
+  const items=draftItems(d)
+  return !!items.length && !d.temporaryPreferences && items.every(i=>!!i.pendingTime || !!i.pendingCourses?.length) &&
+    d.operations.every(o=>o.op==='UPSERT_ITEM' || o.op==='UPSERT_STEP')
+}
+
+export function repeatSource(state:State,hash:string):boolean {
+  return !!hash && state.sources.some(src=>src.hash===hash &&
+    Object.keys(state.sourceIds).some(id=>state.sourceIds[id]===src.id && !state.deleted[id]))
+}
+
 export function confirmDraft(state:State,action:Action,record:DraftRecord):void {
   const d=record.draft
   requireRule(d && action.draftId===record.id && action.draftVersion===record.version &&
     record.status==='READY' && equal(action.approvedDraft,record),'请确认最新预览')
   requireRule(d.operations.length || isManual(record),'没有可导入的事项')
-  requireRule(d.plan && (d.operations.length || d.plan.operations.length),'没有需要保存的变化')
-  if (record.hash) requireRule(!state.sources.some(s=>s.hash===record.hash && Object.keys(state.sourceIds)
-    .some(k=>state.sourceIds[k]===s.id && !state.deleted[k])),'同一份内容已导入')
+  requireRule(onlyUntimed(d) || d.planDeferred && !d.plan && d.operations.length ||
+    d.plan && (d.operations.length || d.plan.operations.length),'没有需要保存的变化')
+  requireRule(record.repeatedSource || !repeatSource(state,record.hash),'已存在同一来源，请重新预览')
   const proposed=overlay(state,d,action.at)
-  const req=previewRequest(state,d,action.at,d.plan.requestId)
-  applyPlan(proposed,req,d.plan,action.at)
-  if (d.operations.length) {
+  if (onlyUntimed(d)) {
+    requireRule(!d.plan?.operations.length,'时间待定的日程不能移动已有时段')
+    action.skipReplan=true
+    action.plan=undefined
+  } else if (d.planDeferred && !d.plan) {
+    action.plan=undefined
+    action.affected=draftItems(d).map(i=>i.id)
+  } else if(d.plan) {
+    const req=previewRequest(state,d,action.at,d.plan.requestId)
+    applyPlan(proposed,req,d.plan,action.at)
+    state.lastPlan=d.plan
+    action.plan=d.plan
+  }
+  if (d.operations.length && !record.supplement) {
     const kind=record.images.length?record.text?'MIXED':'IMAGE':'TEXT'
     proposed.sources.push({id:record.id,hash:record.hash,kind,text:record.text,
-      images:state.options.keepImages?record.images:[],referenceAt:record.referenceAt,time:action.at})
+      images:state.options.keepImages || record.keepSourceImage?record.images:[],referenceAt:record.referenceAt,time:action.at})
     for (const i of draftItems(d)) proposed.sourceIds[i.id]=record.id
   }
   state.schedule=proposed.schedule
+  state.options.termId=proposed.options.termId
   state.sources=proposed.sources
   state.sourceIds=proposed.sourceIds
   state.deleted=proposed.deleted
-  state.lastPlan=d.plan
-  action.plan=d.plan
   if(d.notices?.length) state.messages.push(...d.notices)
 }
 

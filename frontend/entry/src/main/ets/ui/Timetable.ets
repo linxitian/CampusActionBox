@@ -1,7 +1,8 @@
 import { State, Action } from '../domain/State'
 import { moveSlot } from '../domain/CalendarActions'
 import { Model, action, uuid } from '../app/Model'
-import { Period } from '../domain/Contracts'
+import { pendingItems, pendingOnDay, PointGroup, pointGroups, StartPoint, incompleteSummary } from '../domain/Pending'
+import { Item, Period } from '../domain/Contracts'
 import { ms, at, hm, minuteOf, inDay, weekday, MINUTE } from '../domain/Time'
 import { DAYS, md, Cell, weekDates, teachingWeek, layout, calendarColors, timeLabel, title, locationOf } from '../domain/Views'
 import { FILL, RootHeading, GUTTER, BG, CARD, INK, TEXT, SUB, BLUE, TINT, DANGER, LINE, Glyph, IconButton } from './Kit'
@@ -12,6 +13,14 @@ const HOURS:number[]=Array.from({length:24},(_:number,i:number)=>i)
 @ComponentV2
 export struct Timetable {
   @Require @Param vm:Model
+  @Computed
+  get untimed():Item[] {return pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending)}
+  @Computed
+  get dayPending():Item[] {return this.vm.single?pendingOnDay(this.vm.schedule,this.dates[0]).filter(i=>
+    !this.vm.data.options.hiddenPending?.includes(i.id)):[]}
+  @Computed
+  get points():PointGroup[] {return pointGroups(this.vm.schedule,this.dates,this.history)}
+  @Local choices:StartPoint[]=[]
   @Local widthVp:number=320
   @Local history:boolean=false
   @Local overlap:string[]=[]
@@ -203,6 +212,7 @@ export struct Timetable {
       return
     }
     if (c.group.length>1 && this.compact(c)) {
+      this.choices=[]
       this.overlap=c.group
       this.showGroup=true
       return
@@ -219,6 +229,18 @@ export struct Timetable {
       Text('同一时段的安排').fontSize(20).fontWeight(FontWeight.Bold).fontColor(TEXT).width('100%')
       Scroll() {
         Column({space:8}) {
+          ForEach(this.choices,(p:StartPoint)=>{
+            Row() {
+              Column({space:6}) {
+                Text(p.title).fontSize(17).fontWeight(FontWeight.Medium).fontColor(TEXT)
+                Text(hm(p.minute)+' 开始 · 结束待定').fontSize(14).fontColor(SUB)
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+              Glyph({icon:$r('app.media.ic_next'),tint:INK,px:16})
+            }.padding(16).width('100%').backgroundColor(TINT).borderRadius(16).onClick(()=>{
+              this.showGroup=false
+              this.vm.go('detail',p.itemId)
+            })
+          },(p:StartPoint)=>p.itemId)
           ForEach(this.cells.filter((c:Cell)=>this.overlap.includes(c.block.id)),(c:Cell)=>{
             Row({space:12}) {
               Glyph({icon:$r('app.media.ic_calendar'),tint:INK})
@@ -323,9 +345,47 @@ export struct Timetable {
     ).onCancel(()=>this.resetDrag()))
   }
 
+  @Builder
+  point(group:PointGroup) {
+    Row({space:3}) {
+      if(this.vm.single) { Circle({width:6,height:6}).fill(CARD).stroke(INK).strokeWidth(1.6) }
+      Text(group.points.length>1?group.points.length+' 项':group.points[0].title)
+        .fontColor(INK).fontWeight(FontWeight.Medium).fontSize(this.vm.single?13:11)
+        .minFontSize(this.vm.single?12:9).maxFontSize(this.vm.single?13:11)
+        .maxLines(this.vm.single?1:2).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
+      if(this.vm.single) {
+        Text(hm(group.minute)+' 开始 · 结束待定').fontSize(11).fontColor(SUB)
+      }
+    }.width(this.col-3).height(24).padding({left:this.vm.single?7:2,right:this.vm.single?7:2}).backgroundColor(CARD)
+      .border({width:1,color:INK}).borderRadius(8)
+      .position({x:44+group.dayIndex*this.col,y:Math.max(0,Math.min(1440*SCALE-24,group.minute*SCALE-12))})
+      .translate({x:this.pageX}).zIndex(4).responseRegion({x:0,y:-6,width:'100%',height:36})
+      .accessibilityGroup(true).accessibilityText(hm(group.minute)+' 开始，'+group.points.map((p:StartPoint)=>p.title).join('、'))
+      .onClick(()=>{
+        if(this.moved || this.paging || this.dragging || this.panAccepted)return
+        if(group.points.length===1)this.vm.go('detail',group.points[0].itemId)
+        else {
+          this.overlap=[]
+          this.choices=group.points
+          this.showGroup=true
+        }
+      })
+  }
+
   build() {
     Column() {
       this.header()
+      if (this.untimed.length) {
+        Row({space:7}) {
+          Glyph({icon:$r('app.media.ic_clock'),px:16,tint:INK})
+          Text('信息待定 · '+this.untimed.length).fontSize(14).fontWeight(FontWeight.Medium).fontColor(INK)
+          Text(this.dayPending.length?'当天 · '+this.dayPending.map((i:Item)=>i.title).join('、'):
+            incompleteSummary(this.untimed)).fontColor(SUB).fontSize(13).maxLines(1)
+            .textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
+          Glyph({icon:$r('app.media.ic_next'),px:14,tint:SUB})
+        }.height(44).width('100%').padding({left:12,right:10}).margin({bottom:6})
+          .borderRadius(14).backgroundColor(TINT).onClick(()=>this.vm.go('untimed'))
+      }
       Scroll(this.scroll) {
         Stack({alignContent:Alignment.TopStart}) {
           Column().width('100%').height(SCALE*1440)
@@ -352,6 +412,8 @@ export struct Timetable {
           ForEach(this.cells,(c:Cell)=>{
             if (!this.compact(c) || c.group[0]===c.block.id) { this.cell(c) }
           },(c:Cell)=>c.id+'-'+c.color+'-'+c.block.revision+'-'+c.start+'-'+c.end+'-'+c.group.join('.')+'-'+c.width+'-'+c.column+'-'+c.dayNumber+'-'+this.vm.item(c.block.itemId)?.revision)
+          ForEach(this.points,(g:PointGroup)=>{this.point(g)},
+            (g:PointGroup)=>g.key+'-'+g.dayIndex+'-'+this.vm.single+'-'+JSON.stringify(g.points))
           if (this.dates.includes(this.vm.today)) {
             Row() {
               Text(hm(this.cursor)).width(42).height(18).textAlign(TextAlign.Center).fontSize(11).fontColor(Color.White)

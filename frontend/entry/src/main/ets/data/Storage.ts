@@ -62,6 +62,8 @@ export async function loadState(db: Connection, now: number): Promise<State> {
   if (notes) state.messages = JSON.parse(str(notes.value))
   const progress=(await db.rows("SELECT value FROM app_metadata WHERE key='missed'"))[0]
   if (progress) state.missed=JSON.parse(str(progress.value))
+  const hints=(await db.rows("SELECT value FROM app_metadata WHERE key='pending_calendars'"))[0]
+  if (hints) s.pendingCalendars=JSON.parse(str(hints.value))
   const periods = await db.rows('SELECT * FROM periods ORDER BY period_no')
   s.semesters = (await db.rows('SELECT * FROM semesters ORDER BY rowid')).map((t): Semester => ({
     id:str(t.id), name:str(t.name), week1Monday:str(t.week1_monday), timezone:str(t.timezone), weekCount:Number(t.week_count),
@@ -76,7 +78,7 @@ export async function loadState(db: Connection, now: number): Promise<State> {
   s.items = (await db.rows('SELECT * FROM items ORDER BY rowid')).map((r): Item => {
     if (r.source_id) state.sourceIds[str(r.id)] = str(r.source_id)
     if (r.deleted_at != null) state.deleted[str(r.id)] = Number(r.deleted_at)
-    return {
+    const item:Item={
       id:str(r.id),kind:str(r.kind),title:str(r.title),description:str(r.description),status:str(r.status),
       location:maybe(r.location),relatedCourseId:maybe(r.related_course_id),deadlineAt:date(r.deadline_at),
       estimatedMinutes:nullable(r.estimated_minutes),remainingMinutes:nullable(r.remaining_minutes),
@@ -84,6 +86,9 @@ export async function loadState(db: Connection, now: number): Promise<State> {
       earliestStartAt:date(r.earliest_start_at),executionWindows:JSON.parse(str(r.execution_windows_json)),
       reminderMinutes:nullable(r.reminder_minutes),importance:Number(r.importance)
     }
+    if (r.pending_courses_json) item.pendingCourses=JSON.parse(str(r.pending_courses_json))
+    if (r.pending_time_json) item.pendingTime=JSON.parse(str(r.pending_time_json))
+    return item
   })
   s.steps = (await db.rows('SELECT * FROM task_steps ORDER BY ordinal,rowid')).map((r): Step => ({
     id:str(r.id), itemId:str(r.item_id), title:str(r.title), description:str(r.description),
@@ -162,6 +167,8 @@ function project(state: State): Table[] {
     table('items',sorted.map(i => ({...unit(i),kind:i.kind,location:i.location,related_course_id:i.relatedCourseId,
       source_id:state.sourceIds[i.id] ?? null, priority:i.priority,priority_source:i.prioritySource,
       completed_at:done.get('item:'+i.id) ?? null,deleted_at:state.deleted[i.id] ?? null,
+      pending_courses_json:i.pendingCourses?.length?JSON.stringify(i.pendingCourses):null,
+      pending_time_json:i.pendingTime?JSON.stringify(i.pendingTime):null,
       reminder_minutes:i.reminderMinutes ?? null,importance:i.importance ?? 50})),['id'],true,true),
     table('task_steps',s.steps.map((v,j) => ({...unit(v), item_id:v.itemId, ordinal:j,
       completed_at:done.get('step:'+v.id) ?? null})),['id'],true,true),
@@ -186,6 +193,7 @@ function project(state: State): Table[] {
       system_reminder_id:r.systemId === null ? null : String(r.systemId),revision:r.revision,read_at:r.readAt,
       payload_json:JSON.stringify({title:r.title,message:r.message})})),['id'],false,true),
     table('app_metadata',[{key:'messages',value:JSON.stringify(state.messages)},
+      {key:'pending_calendars',value:JSON.stringify(s.pendingCalendars ?? [])},
       {key:'missed',value:JSON.stringify(state.missed)}],['key'])
   ]
 }

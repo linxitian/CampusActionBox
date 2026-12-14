@@ -1618,6 +1618,23 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100
+          },
+          "pendingCourses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingCourse"
+            },
+            "maxItems": 99
+          },
+          "pendingTime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2223,6 +2240,12 @@
               "$ref": "#/components/schemas/CourseException"
             }
           },
+          "pendingCalendars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarHint"
+            }
+          },
           "dailyUsage": {
             "type": "array",
             "items": {
@@ -2785,6 +2808,15 @@
           "summary": {
             "type": "string"
           },
+          "calendar": {
+            "$ref": "#/components/schemas/CalendarHint"
+          },
+          "inferredWeekCount": {
+            "type": "boolean"
+          },
+          "planDeferred": {
+            "type": "boolean"
+          },
           "temporaryPreferences": {
             "anyOf": [
               {
@@ -3230,6 +3262,249 @@
           "maxImages",
           "maxImageBytes",
           "maxHorizonDays"
+        ],
+        "additionalProperties": false
+      },
+      "PendingCourse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "semesterId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weekday": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 7
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startPeriod": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endPeriod": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 53
+            },
+            "uniqueItems": true,
+            "maxItems": 53
+          },
+          "parity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "odd",
+                  "even",
+                  "all"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "teacher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "semesterId",
+          "weekday",
+          "startPeriod",
+          "endPeriod",
+          "weeks",
+          "parity",
+          "teacher",
+          "location"
+        ],
+        "additionalProperties": false
+      },
+      "PendingTime": {
+        "type": "object",
+        "properties": {
+          "localDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startMinute": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endMinute": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1440
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relativeDay": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "localDate",
+          "startMinute",
+          "endMinute",
+          "minutes",
+          "relativeDay"
+        ],
+        "additionalProperties": false
+      },
+      "CalendarHint": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "week1Monday": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1
+          },
+          "weekCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 53
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "periods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "maxItems": 99
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "week1Monday",
+          "timezone",
+          "weekCount",
+          "periods"
         ],
         "additionalProperties": false
       },

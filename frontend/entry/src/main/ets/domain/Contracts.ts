@@ -31,6 +31,8 @@ export interface Item {
   executionWindows?: Array<Interval>
   reminderMinutes?: number | null
   importance?: number
+  pendingCourses?: Array<PendingCourse>
+  pendingTime?: PendingTime | null
 }
 
 export interface Step {
@@ -139,6 +141,7 @@ export interface Snapshot {
   semesters: Array<Semester>
   courseRules: Array<CourseRule>
   courseExceptions: Array<CourseException>
+  pendingCalendars?: Array<CalendarHint>
   dailyUsage?: Array<DailyUsage>
 }
 
@@ -248,6 +251,9 @@ export interface Draft {
   ambiguities: Array<Ambiguity>
   plan: PlanResult | null
   summary: string
+  calendar?: CalendarHint
+  inferredWeekCount?: boolean
+  planDeferred?: boolean
   temporaryPreferences?: Preferences | null
   notices?: Array<string>
   autoEstimateItemIds?: Array<string>
@@ -346,6 +352,35 @@ export interface Capabilities {
   maxImages: number
   maxImageBytes: number
   maxHorizonDays: number
+}
+
+export interface PendingCourse {
+  id: string
+  semesterId: string | null
+  weekday: number | null
+  startPeriod: number | null
+  endPeriod: number | null
+  weeks: Array<number>
+  parity: string | null
+  teacher: string | null
+  location: string | null
+}
+
+export interface PendingTime {
+  localDate: string | null
+  startMinute: number | null
+  endMinute: number | null
+  minutes: number | null
+  relativeDay: string | null
+}
+
+export interface CalendarHint {
+  id: string
+  name: string
+  week1Monday: string | null
+  timezone: string
+  weekCount: number | null
+  periods: Array<Period>
 }
 
 export interface DailyUsage {

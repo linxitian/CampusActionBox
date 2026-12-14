@@ -1,6 +1,6 @@
 import type { Action, State, Change, Options } from './State'
 import { copy } from './State'
-import type { Block, CourseException, CourseRule, Dependency, Item, Preferences, Semester, Step } from './Contracts'
+import type { Block, CalendarHint, CourseException, CourseRule, Dependency, Item, Preferences, Semester, Step } from './Contracts'
 import { requireRule } from './Rules'
 import { endSlots, reopen } from './Lifecycle'
 import { iso, ms, occupied } from './Time'
@@ -12,6 +12,7 @@ export interface Delta {
   courseRules: CourseRule[]
   courseExceptions: CourseException[]
   semesters: Semester[]
+  pendingCalendars?: CalendarHint[]
   dependencies: Dependency[]
   preferences?: Preferences
   options?: Options
@@ -54,6 +55,8 @@ export function normalizeUpdates(previous: State,next: State):void {
   const s=next.schedule, p=previous.schedule
   for (const i of s.items) {
     normalize(i)
+    if(!i.pendingCourses?.length) delete i.pendingCourses
+    if(!i.pendingTime) delete i.pendingTime
     i.importance=i.importance ?? 50
     i.reminderMinutes=i.reminderMinutes ?? null
   }
@@ -85,6 +88,7 @@ export function delta(a: State,b: State,action:Action):Delta {
   }
   return {items,steps:diff(x.steps,y.steps),blocks:diff(x.blocks,y.blocks),courseRules:diff(x.courseRules,y.courseRules),
     courseExceptions:diff(x.courseExceptions,y.courseExceptions),semesters:diff(x.semesters,y.semesters),
+    pendingCalendars:diff(x.pendingCalendars ?? [],y.pendingCalendars ?? []),
     dependencies:x.dependencies.filter(d=>!y.dependencies.some(o=>equal(o,d))),
     preferences:equal(x.preferences,y.preferences)?undefined:x.preferences,options:equal(a.options,b.options)?undefined:a.options,
     deleted,sourceIds,description:action.description,target:action.target}
@@ -150,9 +154,14 @@ export function compensate(state:State,change:Change,action:Action):void {
     else delete state.sourceIds[i.id]
   }
   s.steps=reverse(s.steps,prev.steps,next.steps.filter(v=>!createdIds.has(v.itemId)))
-  s.courseRules=reverse(s.courseRules,prev.courseRules,next.courseRules.filter(r=>!createdIds.has(r.itemId)))
+  // Also remove rules for newly imported courses. A new term may be undone with them.
+  s.courseRules=reverse(s.courseRules,prev.courseRules,next.courseRules)
+  s.pendingCalendars=reverse(s.pendingCalendars ?? [],prev.pendingCalendars ?? [],next.pendingCalendars ?? [])
   s.courseExceptions=reverse(s.courseExceptions,prev.courseExceptions,next.courseExceptions)
   s.semesters=reverse(s.semesters,prev.semesters,next.semesters)
+  for (const i of s.items) if (createdIds.has(i.id)) {
+    for (const r of i.pendingCourses ?? []) r.semesterId=null
+  }
   s.dependencies=s.dependencies.filter(d=>!next.dependencies.some(e=>equal(e,d))).concat(prev.dependencies)
   const previousBlocks=prev.blocks.filter(b=>b.mobility!=='MOVABLE' || ms(b.startAt)>=action.at)
   const nextBlocks=next.blocks.filter(b=>!createdIds.has(b.itemId) && (b.mobility!=='MOVABLE' || ms(b.startAt)>=action.at))

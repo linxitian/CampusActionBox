@@ -1,7 +1,9 @@
+import { ImportFlow } from '../app/ImportFlow'
+import { courseHint, timeHint, weekHint } from '../domain/Pending'
 import { restoreCancelled } from '../domain/Lifecycle'
 import { periodLabel, teachingWeeks } from '../domain/Time'
 import { Model, Route, action } from '../app/Model'
-import { Block, Step, CourseRule, Item, CourseException } from '../domain/Contracts'
+import { Block, Step, CourseRule, Item, CourseException, PendingCourse } from '../domain/Contracts'
 import { State } from '../domain/State'
 import { live, ms, occupied, calendar, DAY } from '../domain/Time'
 import { title, duration, parts, progress, dateTime, timeLabel, DAYS, locationOf } from '../domain/Views'
@@ -12,6 +14,7 @@ import { BG, CARD, TEXT, SUB, INK, LINE, BLUE, DANGER, TINT, PageBar, Glyph, Men
 export struct Detail {
   @Require @Param vm:Model
   @Require @Param route:Route
+  @Require @Param flow:ImportFlow
 
   @Computed
   get item():Item|undefined {return this.vm.item(this.route.id)}
@@ -71,7 +74,7 @@ export struct Detail {
         .geometryTransition(this.vm.motion(1) && this.vm.day.upcoming?.itemId===i.id?'feature-'+i.id:'')
       Column({space:9}) {
         Row({space:9}) {
-          Glyph({icon:this.rules.length?$r('app.media.ic_cap'):this.steps.length?$r('app.media.ic_layers'):$r('app.media.ic_note'),tint:INK})
+          Glyph({icon:i.kind==='COURSE'?$r('app.media.ic_cap'):this.steps.length?$r('app.media.ic_layers'):$r('app.media.ic_note'),tint:INK})
           Text(i.title).fontSize(24).minFontSize(19).maxFontSize(24).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1)
         }.width('100%')
         if (i.location) { Text(i.location).fontSize(15).fontColor(SUB) }
@@ -207,9 +210,25 @@ export struct Detail {
             }})
           }.padding(16).width('100%').borderRadius(18).backgroundColor(CARD)
         }
+        if (i.pendingTime || i.pendingCourses?.length) {
+          Column({space:6}) {
+            if (i.pendingTime) {
+              MenuLine({title:'时间待定',detail:timeHint(i.pendingTime),icon:$r('app.media.ic_clock'),
+                press:()=>this.vm.go('edit',i.id)})
+            }
+            ForEach(i.pendingCourses ?? [],(r:PendingCourse)=>{
+              MenuLine({title:courseHint(r),detail:[weekHint(r),r.teacher,r.location].filter(v=>!!v).join(' · '),
+                icon:$r('app.media.ic_cap'),press:()=>this.vm.go('edit',i.id,r.id)})
+            },(r:PendingCourse)=>JSON.stringify(r))
+            if(live(i.status)) {
+              Button('告诉 AI 如何调整').height(44).fontColor(INK).fontSize(15).backgroundColor(TINT)
+                .onClick(()=>this.flow.supplement(i.id))
+            }
+          }.width('100%').backgroundColor(CARD).padding({bottom:12}).borderRadius(18)
+        }
         if (this.rules.length) { this.courseSection() }
         if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') { this.stepSection(i) }
-        this.scheduleSection(i)
+        if(!i.pendingTime && (i.kind!=='COURSE' || this.rules.length)) { this.scheduleSection(i) }
         Column() {
           if (live(i.status)) {
             MenuLine({title:'提醒设置',icon:$r('app.media.ic_bell'),detail:i.reminderMinutes===-1?'不提醒':

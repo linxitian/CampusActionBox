@@ -191,6 +191,7 @@ export struct Plan {
     const pending:Unscheduled[]=[]
     const plan=this.vm.data.lastPlan
     for (const r of tasks(this.vm.schedule,this.vm.now,3)) {
+      if (r.item.pendingTime)continue
       const known=plan?.unscheduled.filter(v=>v.itemId===r.item.id) ?? []
       if (known.length) pending.push(...known)
       else pending.push({itemId:r.item.id,stepId:null,remainingMinutes:r.missing,reason:'PENDING'})

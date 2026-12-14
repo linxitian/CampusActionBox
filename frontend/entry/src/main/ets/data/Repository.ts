@@ -120,7 +120,7 @@ export class Repository {
         }
         const pending=['REMINDER']
         if (!action.skipReplan && !action.plan && state.schedule.items.some(i=>
-          ['FLEXIBLE','PROJECT'].includes(i.kind) && live(i.status))) pending.push('REPLAN')
+          ['FLEXIBLE','PROJECT'].includes(i.kind) && live(i.status) && !i.pendingTime)) pending.push('REPLAN')
         for (const type of pending) {
           const id=action.id+':'+type
           await tx.run('INSERT INTO outbox_events(id,dedupe_key,event_type,aggregate_id,payload_json,data_revision,next_retry_at,created_at) VALUES(?,?,?,?,?,?,?,?)',

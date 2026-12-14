@@ -1,3 +1,4 @@
+import { pendingItems } from '../domain/Pending'
 import { Model } from '../app/Model'
 import { Totals, totals } from '../domain/Views'
 import { RootHeading, GUTTER, SECTION_GAP, BG, CARD, TEXT, SUB, LINE, BLUE, INK, DANGER, MenuLine, IconButton, Metric } from './Kit'
@@ -112,6 +113,9 @@ export struct Profile {
           MenuLine({title:'设置与个人偏好',icon:$r('app.media.ic_settings'),tint:TEXT,press:()=>this.vm.go('settings')})
         }.borderRadius(18).width('100%').backgroundColor(CARD)
         Column() {
+          MenuLine({title:'信息待定',icon:$r('app.media.ic_clock'),tint:TEXT,
+            badge:String(pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending).length),press:()=>this.vm.go('untimed')})
+          Divider().color(LINE).width('90%').strokeWidth(0.6)
           MenuLine({title:'时间规划',icon:$r('app.media.ic_layers'),tint:TEXT,press:()=>this.vm.go('plan')})
           Divider().color(LINE).width('90%').strokeWidth(0.6)
           MenuLine({title:'数据与隐私',icon:$r('app.media.ic_shield'),tint:TEXT,press:()=>this.vm.go('settings','privacy')})

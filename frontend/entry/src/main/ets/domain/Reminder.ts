@@ -1,4 +1,4 @@
-import { calendar, live, ms, MINUTE, DAY, dateKey } from './Time'
+import { calendar, live, ms, MINUTE, DAY, dateKey, at, hm } from './Time'
 import type { State, Reminder } from './State'
 
 // A trigger in the past never becomes a new system notification. Its in-app history
@@ -42,6 +42,16 @@ export function reconcileDesired(state: State, now: number): void {
   }
   for (const i of items.values()) {
     if (i.reminderMinutes === -1) continue
+    if (i.pendingTime) {
+      const h=i.pendingTime
+      // A known start is sufficient for an explicitly requested start reminder.
+      if(h.localDate && h.startMinute!==null && i.reminderMinutes!=null) {
+        const start=at(h.localDate,h.startMinute,s.preferences.timezone)
+        put('point:'+i.id,i.id,null,null,'START',start-i.reminderMinutes*MINUTE,
+          i.title,hm(h.startMinute)+' 开始'+(i.location?' · '+i.location:''))
+      }
+      continue
+    }
     const lead=i.reminderMinutes ?? o.dueLead
     if (i.deadlineAt && lead >= 0) {
       put('due:'+i.id,i.id,null,null,'DEADLINE',ms(i.deadlineAt)-lead*MINUTE,i.title,'即将截止')
@@ -53,7 +63,11 @@ export function reconcileDesired(state: State, now: number): void {
       }
     }
   }
+  const keptBlocks=new Set(s.blocks.map(b=>b.id))
   for (const r of state.reminders) {
+    // On undo, the interval may disappear entirely. Keep a cancellation
+    // handle, but do not re-insert a foreign key to the removed interval.
+    if(r.blockId && !keptBlocks.has(r.blockId))r.blockId=null
     if (fresh.has(r.key) || r.desired==='CANCELLED') continue
     r.desired='CANCELLED'
     r.actual = r.systemId === null ? 'CANCELLED' : 'PENDING'

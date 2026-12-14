@@ -277,7 +277,10 @@ export class Client {
   async plan(payload:PlanRequest,automatic:boolean=false):Promise<PlanResult> {
     const calc=copy(payload)
     // Keep personal text out of scheduling. The server reduces this further to anonymous workload aggregates for replan advice.
+    calc.snapshot.pendingCalendars=undefined
     for(const item of calc.snapshot.items) {
+      item.pendingCourses=undefined
+      if(item.pendingTime)item.pendingTime={localDate:null,startMinute:null,endMinute:null,minutes:null,relativeDay:null}
       item.title=item.id
       item.location=null
       item.description=''

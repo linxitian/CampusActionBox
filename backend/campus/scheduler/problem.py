@@ -203,7 +203,7 @@ class Problem:
                     break
                 follows[k].update(follows[child])
         for i, step in candidates:
-            if i.status not in LIVE:
+            if i.status not in LIVE or i.pendingTime:
                 continue
             value = step or i
             key = (i.id, step.id if step else None)

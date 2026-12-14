@@ -12,7 +12,7 @@ export type Solver=(req:PlanRequest)=>Promise<PlanResult>
 export type SyncReminders=()=>Promise<void>
 
 function scope(s:Snapshot,events:Work[]):string[] {
-  const all=s.items.filter(i=>live(i.status) && ['FLEXIBLE','PROJECT'].includes(i.kind))
+  const all=s.items.filter(i=>live(i.status) && !i.pendingTime && ['FLEXIBLE','PROJECT'].includes(i.kind))
   const now=ms(s.now)
   const requested=new Set(events.flatMap(e=>e.affected))
   const prefs=events.some(x=>x.reason==='PREFERENCE_CHANGED' || x.reason==='MANUAL')

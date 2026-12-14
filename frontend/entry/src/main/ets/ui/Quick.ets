@@ -30,6 +30,8 @@ export struct Quick {
   get steps():Step[] {return parts(this.vm.schedule,this.form.assign).filter(t=>live(t.status))}
   @Computed
   get lengthLabel():string {
+    if(!this.form.slot && !this.form.assign && !this.form.end.trim())
+      return this.form.start.trim()?'只标记开始，不占用时长':'时间待定'
     try {
       const length=(parseTime(this.form.end,this.vm.zone)-parseTime(this.form.start,this.vm.zone))/MINUTE
       return length>0?duration(length):'请核对时间'
@@ -108,7 +110,7 @@ export struct Quick {
   @Builder
   timeField(start:boolean) {
     Row({space:4}) {
-      EntryField({label:start?'开始时间':'结束时间',value:start?this.form.start:this.form.end,
+      EntryField({label:start?'开始时间':this.form.slot || this.form.assign?'结束时间':'结束时间（可留空）',value:start?this.form.start:this.form.end,
         change:(v:string)=>this.update((f:QuickValues)=>{
           if(start)f.start=v
           else f.end=v

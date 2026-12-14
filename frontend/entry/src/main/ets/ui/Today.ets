@@ -1,16 +1,19 @@
 import { includeDeparting } from '../domain/Transitions'
 import { Model } from '../app/Model'
-import { Block } from '../domain/Contracts'
+import { pendingItems, incompleteSummary, timeHint } from '../domain/Pending'
+import { Block, Item } from '../domain/Contracts'
 import { hm, ms, minuteOf, at } from '../domain/Time'
 import { title, timeLabel, duration, locationOf, TaskRow, TimelineNote } from '../domain/Views'
 import {
   FILL, RootHeading, BG, CARD, SUB, TEXT, INK, BLUE, TINT, DANGER, Glyph, IconButton, SectionTitle,
-  Empty, CircleAction, Metric
+  Empty, CircleAction, Metric, MenuLine
 } from './Kit'
 
 @ComponentV2
 export struct Today {
   @Require @Param vm:Model
+  @Computed
+  get untimed():Item[] {return pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending)}
   @Local scrollY:number=0
   @Local pressed:boolean=false
 
@@ -72,7 +75,7 @@ export struct Today {
             Text(this.vm.day.countdown).fontSize(15).fontColor(INK).fontWeight(FontWeight.Bold)
           }.width('100%')
         } else {
-          Text(this.vm.day.blocks.length?'日程已结束':'暂时没有安排').width('60%').maxLines(2).fontSize(22).fontColor(TEXT).fontWeight(FontWeight.Bold).margin({top:9})
+          Text(this.vm.day.blocks.length?'日程已结束':this.vm.day.untimed.length?'还有待定日程':'暂无已定时段').width('60%').maxLines(2).fontSize(22).fontColor(TEXT).fontWeight(FontWeight.Bold).margin({top:9})
           Text(this.vm.day.available>0?'还可安排 '+duration(this.vm.day.available):'当前没有可用的学习时段')
             .fontSize(14).fontColor(SUB).margin({top:4})
         }
@@ -162,15 +165,25 @@ export struct Today {
             this.hero(this.vm.day.upcoming)
           },(id:string)=>id+'-'+this.vm.day.upcoming?.revision+'-'+this.vm.schedule.revision)
           Row() {
-            Metric({animate:!!this.vm.motion(1),value:String(this.vm.day.blocks.length),caption:this.vm.day.day===this.vm.today?'今日事项':'当天事项',px:19}).layoutWeight(1)
+            Metric({animate:!!this.vm.motion(1),value:String(this.vm.day.blocks.length+this.vm.day.untimed.length),caption:this.vm.day.day===this.vm.today?'今日事项':'当天事项',px:19}).layoutWeight(1)
             Metric({animate:!!this.vm.motion(1),value:String(this.vm.day.pending),caption:'待完成',px:19}).layoutWeight(1)
             Metric({animate:!!this.vm.motion(1),value:String(this.vm.day.done),caption:'已完成',px:19}).layoutWeight(1)
             Metric({animate:!!this.vm.motion(1),value:duration(this.vm.day.available),caption:'可用时间',px:18}).layoutWeight(1)
           }.width('100%').padding({top:17,bottom:24})
-          SectionTitle({title:this.vm.day.day===this.vm.today?'今天的安排':'当天安排',trailing:'共 '+this.vm.day.blocks.length+' 项',press:()=>{
+          SectionTitle({title:this.vm.day.day===this.vm.today?'今天的安排':'当天安排',trailing:'共 '+(this.vm.day.blocks.length+this.vm.day.untimed.length)+' 项',press:()=>{
             this.vm.focusDay=this.vm.day.day;this.vm.select(2)
           }}).margin({bottom:10})
-          if (!this.timeline.length) {
+          if (this.untimed.length && this.vm.day.day===this.vm.today) {
+            MenuLine({title:'信息待定',icon:$r('app.media.ic_clock'),detail:incompleteSummary(this.untimed),
+              badge:this.untimed.length+' 项',press:()=>this.vm.go('untimed')})
+              .backgroundColor(TINT).borderRadius(16).margin({bottom:10})
+          }
+          ForEach(this.vm.day.untimed,(i:Item)=>{
+            MenuLine({title:i.title,detail:i.pendingTime?timeHint(i.pendingTime):'上课时间待定',
+              icon:i.kind==='COURSE'?$r('app.media.ic_cap'):$r('app.media.ic_clock'),press:()=>this.vm.go('detail',i.id)})
+              .backgroundColor(CARD).borderRadius(16).margin({bottom:8})
+          },(i:Item)=>i.id+'-'+i.revision)
+          if (!this.timeline.length && !this.vm.day.untimed.length && (!this.untimed.length || this.vm.day.day!==this.vm.today)) {
             Empty({title:'这一天还没有日程',info:'从下方导入课程或通知，也可以在课表中点选时间直接添加。'})
               .backgroundColor(CARD).borderRadius(18)
           }

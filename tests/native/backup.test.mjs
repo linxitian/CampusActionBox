@@ -33,7 +33,7 @@ async function populated() {
 
 test('redacted portable backup round trip preserves former appointment end and revisions',async()=>{
   const {db,r}=await populated()
-  assert.equal((await db.rows('PRAGMA user_version'))[0].user_version,3)
+  assert.equal((await db.rows('PRAGMA user_version'))[0].user_version,4)
   const raw=pack(r.state,now)
   assert.doesNotMatch(raw,/PRIVATE|SENSITIVE|TEST-HASH|LOCAL MESSAGE|keepImages|systemId|sourceIds/)
   const loaded=unpack(raw,now)

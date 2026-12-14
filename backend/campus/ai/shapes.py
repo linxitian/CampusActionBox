@@ -49,6 +49,9 @@ class Parts(Strict):
 
 
 class Common(Strict):
+    localDate: date | None = None
+    startClock: Annotated[str, Field(pattern=r"^(?:[01]?\d|2[0-3]):[0-5]\d$")] | None = None
+    endClock: Annotated[str, Field(pattern=r"^(?:(?:[01]?\d|2[0-3]):[0-5]\d|24:00)$")] | None = None
     title: Short | None = None
     description: str | None = Field(default=None, max_length=4000)
     location: str | None = None
@@ -71,6 +74,7 @@ class Common(Strict):
 
 
 class Finding(Common):
+    autoPlan: bool | None = None
     title: Short
     kind: Literal["COURSE", "FIXED", "FLEXIBLE", "PROJECT"]
     intent: Literal["NEW", "UPDATE", "CANCEL", "MOVE_CLASS", "CANCEL_CLASS"] = "NEW"
@@ -84,7 +88,31 @@ class Finding(Common):
     questions: list[Short] = Field(default_factory=list, max_length=10)
 
 
+class PeriodInput(Strict):
+    periodNo: Index
+    start: Annotated[str, Field(pattern=r"^(?:[01]?\d|2[0-3]):[0-5]\d$")]
+    end: Annotated[str, Field(pattern=r"^(?:(?:[01]?\d|2[0-3]):[0-5]\d|24:00)$")]
+
+
+class PeriodPattern(Strict):
+    first: Index
+    last: Index
+    start: Annotated[str, Field(pattern=r"^(?:[01]?\d|2[0-3]):[0-5]\d$")]
+    length: int = Field(ge=1, le=480)
+    gap: int = Field(ge=0, le=240)
+
+
+class CalendarPatch(Strict):
+    patterns: list[PeriodPattern] = Field(default_factory=list, max_length=10)
+    name: Short | None = None
+    week1Monday: date | None = None
+    currentWeek: Week | None = None
+    weekCount: Week | None = None
+    periods: list[PeriodInput] = Field(default_factory=list, max_length=99)
+
+
 class Findings(Strict):
+    calendar: CalendarPatch | None = None
     items: list[Finding] = Field(max_length=80)
     ignored: list[Short] = Field(default_factory=list, max_length=12)
 
@@ -113,6 +141,23 @@ class PreferencePatch(Strict):
 
 
 class Edit(Common):
+    evidence: str | None = Field(default=None, max_length=1000)
+    autoPlan: bool | None = None
+    relatedCourse: Short | None = None
+    after: list[Index] | None = Field(default=None, max_length=30)
+    clear: list[
+        Literal[
+            "location",
+            "teacher",
+            "description",
+            "deadlineAt",
+            "earliestStartAt",
+            "executionWindows",
+            "reminderMinutes",
+            "relatedCourse",
+        ]
+    ] = Field(default_factory=list)
+    confirmDuplicate: bool = False
     index: Index
     step: Index | None = None
     slot: Index | None = None
@@ -122,7 +167,33 @@ class Edit(Common):
     action: Literal["MOVE", "CANCEL"] | None = None
 
 
+class CourseBatch(Strict):
+    weeks: list[Week] | None = None
+    parity: Literal["odd", "even", "all"] | None = None
+    teacher: Short | None = None
+    location: Short | None = None
+    reminderMinutes: Annotated[int, Field(ge=-1, le=43200)] | None = None
+    onlyMissing: bool = False
+
+
+class BatchFields(Strict):
+    scope: Literal["ALL", "TASKS", "EVENTS"] = "ALL"
+    onlyMissing: bool = True
+    minutes: Minutes | None = None
+    localDate: date | None = None
+    endClock: Annotated[str, Field(pattern=r"^(?:(?:[01]?\d|2[0-3]):[0-5]\d|24:00)$")] | None = None
+    location: Short | None = None
+    reminderMinutes: Annotated[int, Field(ge=-1, le=43200)] | None = None
+    deadlineAt: AwareDatetime | None = None
+    autoPlan: bool | None = None
+
+
 class Refinement(Strict):
+    batch: BatchFields | None = None
+    allCourses: CourseBatch | None = None
+    calendar: CalendarPatch | None = None
+    additions: list[Finding] = Field(default_factory=list, max_length=20)
+    publishedAt: AwareDatetime | None = None
     edits: list[Edit] = Field(default_factory=list, max_length=80)
     temporary: PreferencePatch | None = None
     questions: list[Short] = Field(default_factory=list, max_length=10)

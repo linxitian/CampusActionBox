@@ -14,6 +14,7 @@ import { Detail } from '../ui/Detail'
 import { Plan, History, Changes } from '../ui/Records'
 import { PageBar } from '../ui/Kit'
 import { Model, Route } from '../app/Model'
+import { Untimed } from '../ui/Untimed'
 import { Timetable } from '../ui/Timetable'
 import { Profile } from '../ui/Profile'
 import { Tasks } from '../ui/Tasks'
@@ -58,7 +59,8 @@ struct Index {
           Image(fileUri.getUriFromPath(param.id)).objectFit(ImageFit.Contain).width('100%').layoutWeight(1)
         }.width('100%').height('100%')
       }
-      else if (name==='detail') { Detail({vm:this.vm,route:param}) }
+      else if (name==='untimed') { Untimed({vm:this.vm,flow:this.flow}) }
+      else if (name==='detail') { Detail({vm:this.vm,route:param,flow:this.flow}) }
       else if (name==='plan') { Plan({vm:this.vm,route:param,propose:()=>this.flow.whole()}) }
       else if (name==='history') { History({vm:this.vm,route:param}) }
       else if (name==='changes') { Changes({vm:this.vm,route:param}) }
@@ -109,8 +111,12 @@ struct Index {
         Row({space:6}) {
           Text(this.vm.toast).fontColor(Color.White).fontSize(15).maxLines(4).layoutWeight(1)
           if (this.vm.noticeKey) {
-            Button('详情').height(48).fontSize(14).backgroundColor(Color.Transparent).fontColor(Color.White)
-              .onClick(()=>{this.vm.go('changes',this.vm.noticeKey);this.vm.toast=''})
+            Button(this.vm.noticeKey==='untimed'?'去补充':'详情').height(48).fontSize(14).backgroundColor(Color.Transparent).fontColor(Color.White)
+              .onClick(()=>{
+                if(this.vm.noticeKey==='untimed')this.vm.go('untimed')
+                else this.vm.go('changes',this.vm.noticeKey)
+                this.vm.toast=''
+              })
           }
           if (this.vm.undoId) {
             Button('撤销').backgroundColor(Color.Transparent).fontColor('#90CAFF').height(48)

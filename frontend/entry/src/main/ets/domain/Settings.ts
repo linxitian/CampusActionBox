@@ -1,7 +1,8 @@
-import type { AvailabilityRule, Semester, Period, Preferences } from './Contracts'
+import type { AvailabilityRule, CalendarHint, Semester, Period, Preferences } from './Contracts'
 import type { Options, State } from './State'
 import { copy } from './State'
 import { at,hm,weekday,live } from './Time'
+import { bindSemester } from './Pending'
 import { numberField } from './Editor'
 import { assertPreferences, requireRule } from './Rules'
 import { parseHM, DAYS } from './Views'
@@ -19,8 +20,8 @@ export function optionNumber(options:Options,field:string,raw:string):Options {
   return {...options,[field]:value}
 }
 
-export function periodText(term:Semester|undefined):string {
-  return term?.periods.map(v=>hm(v.startMinute)+'-'+hm(v.endMinute)).join('\n') ?? ''
+export function periodText(term:Semester|CalendarHint|undefined):string {
+  return term?.periods.map((v,j)=>(v.periodNo!==j+1?'第'+v.periodNo+'节 ':'')+hm(v.startMinute)+'-'+hm(v.endMinute)).join('\n') ?? ''
 }
 
 export function semester(id:string,name:string,monday:string,count:string,periods:string,tz:string):Semester {
@@ -30,11 +31,14 @@ export function semester(id:string,name:string,monday:string,count:string,period
   requireRule(name.trim(),'请输入学期名称')
   const times:Period[]=[]
   for (const entry of periods.trim().split(/[\n,，;；]+/).filter(r=>!!r.trim())) {
-    const pair=entry.trim().split(/\s*[-–~～至]\s*/)
+    const label=entry.trim().match(/^第\s*(\d+)\s*节\s*/)
+    const no=label?numberField(label[1],1,99,'节次'):(times[times.length-1]?.periodNo ?? 0)+1
+    requireRule(!times.length || no>times[times.length-1].periodNo,'节次应从小到大填写')
+    const pair=entry.trim().slice(label?.[0].length ?? 0).split(/\s*[-–~～至]\s*/)
     requireRule(pair.length===2,'请按每行 08:00-08:45 填写实际节次')
     const a=parseHM(pair[0]),b=pair[1]==='24:00'?1440:parseHM(pair[1])
     requireRule(a<b && (!times.length || times[times.length-1].endMinute<=a),'请按时间顺序填写，节次不能交叉')
-    times.push({periodNo:times.length+1,startMinute:a,endMinute:b})
+    times.push({periodNo:no,startMinute:a,endMinute:b})
   }
   requireRule(times.length && times.length<=99,'请填写本学期实际节次')
   return {id,name:name.trim(),week1Monday:start,weekCount:numberField(count,1,53,'学期周数'),timezone:tz,periods:times}
@@ -45,6 +49,7 @@ export function saveTerm(state:State,t:Semester):void {
   const index=s.semesters.findIndex(v=>v.id===t.id)
   if(index>=0) s.semesters[index]=copy(t)
   else s.semesters.push(copy(t))
+  bindSemester(s,t)
   state.options.termId=t.id
 }
 

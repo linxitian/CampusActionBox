@@ -58,7 +58,20 @@ def extend(name, **props):
 
 for target in ['Item', 'Step']:
     extend(target, earliestStartAt=nul(T), executionWindows=arr(ref('Interval')))
-extend('Item', reminderMinutes=nul(integer(-1, 43200)), importance=SCORE)
+# Partial facts are confirmed separately from timed blocks and bound course rules.
+# A missing clock, date or period never requires a sentinel date or an invented term.
+D['PendingCourse']=obj(dict(id=ID,semesterId=nul(ID),weekday=nul(integer(1,7)),
+    startPeriod=nul(integer(1,99)),endPeriod=nul(integer(1,99)),
+    weeks={'type':'array','items':integer(1,53),'uniqueItems':True,'maxItems':53},
+    parity=nul(en('odd','even','all')),teacher=nul(TXT),location=nul(TXT)))
+D['PendingTime']=obj(dict(localDate=nul(DATE),startMinute=nul(integer(0,1439)),endMinute=nul(MIN),
+    minutes=nul(integer(1,1440)),relativeDay=nul({'type':'string','maxLength':32})))
+D['CalendarHint']=obj(dict(id=ID,name=S,week1Monday=nul(DATE),timezone=S,weekCount=nul(integer(1,53)),
+    periods={'type':'array','items':ref('Period'),'maxItems':99}))
+extend('Item', reminderMinutes=nul(integer(-1, 43200)), importance=SCORE,
+       pendingCourses={'type':'array','items':ref('PendingCourse'),'maxItems':99}, pendingTime=nul(ref('PendingTime')))
+extend('Snapshot', pendingCalendars=arr(ref('CalendarHint')))
+extend('Draft', calendar=ref('CalendarHint'), inferredWeekCount=B, planDeferred=B)
 extend('Preferences', bufferMinutes=integer(0, 180), maxSessionMinutes=integer(1, 1440),
        defaultSplittable=B)
 D['DailyUsage']=obj(dict(localDate=DATE, minutes=integer(0, 1440)))
