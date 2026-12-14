@@ -73,7 +73,7 @@ export struct Detail {
   @Builder
   hero() {
     Stack({alignContent:Alignment.BottomEnd}) {
-      Image($r('app.media.campus')).width('35%').height(88).objectFit(ImageFit.Contain).opacity(0.88)
+      Image($r('app.media.campus')).width('35%').height(88).objectFit(ImageFit.Contain).opacity($r('app.float.campus_alpha'))
         .margin({bottom:8}).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         .geometryTransition(this.vm.motion(1) && this.vm.day.upcoming?.itemId===this.current.id?'feature-'+this.current.id:'')
       Column({space:9}) {
@@ -148,7 +148,7 @@ export struct Detail {
               Text(x.title).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Medium)
               Text('预计 '+duration(x.estimatedMinutes)+(this.dependency(x)?' · '+this.dependency(x):''))
                 .fontSize(12).fontColor(SUB)
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>{
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1).constraintSize({minHeight:48}).onClick(()=>{
               if(live(this.current.status) && live(x.status))this.vm.go('edit',this.current.id,x.id)
               else if (x.status==='COMPLETED')this.vm.go('history','steps')
             })
@@ -192,7 +192,7 @@ export struct Detail {
               .fontSize(15).fontColor(b.status==='BLOCKED'?DANGER:TEXT).fontWeight(FontWeight.Medium)
             Text(b.status==='BLOCKED'?'锁定时段与日程或前置步骤冲突，请调整':
               b.stepId?title(this.vm.schedule,b):locationOf(this.vm.schedule,b)||'在课表中定位').fontSize(13).fontColor(SUB)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start).onClick(()=>this.vm.locate(b,this.current.id))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start).constraintSize({minHeight:48}).onClick(()=>this.vm.locate(b,this.current.id))
           if (b.mobility!=='IMMUTABLE' && occupied(b)) {
             IconButton({icon:b.mobility==='LOCKED'?$r('app.media.ic_lock'):$r('app.media.ic_unlock'),
               label:b.mobility==='LOCKED'?'解除锁定':'锁定',tint:INK,px:18,press:()=>this.toggleLock(b)})

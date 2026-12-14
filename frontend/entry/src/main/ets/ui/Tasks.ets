@@ -95,7 +95,7 @@ export struct Tasks {
             }.height(38).padding({left:13,right:11}).backgroundColor(this.selectedCourse?FILL:CARD)
             .responseRegion({x:0,y:-5,width:'100%',height:48}).bindMenu(this.courseMenu())
           }
-        }.height(48).alignItems(VerticalAlign.Top)
+        }.height(48).alignItems(VerticalAlign.Center)
       }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
     }.width('100%').padding({left:GUTTER,right:GUTTER,bottom:10})
   }
@@ -144,7 +144,7 @@ export struct Tasks {
             Text('预计 '+duration(row.item.item.estimatedMinutes)+(row.item.missing>0?'  ·  待排 '+duration(row.item.missing):''))
               .fontSize(12).fontColor(SUB)
           }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>this.vm.go('detail',row.item.item.id))
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1).constraintSize({minHeight:48}).onClick(()=>this.vm.go('detail',row.item.item.id))
         if(row.item.next) {
           IconButton({icon:$r('app.media.ic_calendar'),label:'在课表查看'+row.item.item.title,px:18,
             press:()=>{if(row.item.next)this.vm.locate(row.item.next)}})
@@ -168,7 +168,7 @@ export struct Tasks {
           ForEach(parts(this.vm.schedule,row.item.item.id),(x:Step)=>{
             Row() {
               CircleAction({vm:this.vm,item:row.item.item,stepId:x.id,done:x.status==='COMPLETED'})
-              Text(x.title).fontSize(15).fontColor(TEXT).layoutWeight(1).onClick(()=>this.vm.go('detail',row.item.item.id))
+              Text(x.title).fontSize(15).fontColor(TEXT).layoutWeight(1).constraintSize({minHeight:48}).onClick(()=>this.vm.go('detail',row.item.item.id))
               Text(duration(x.estimatedMinutes)).fontSize(12).fontColor(SUB)
             }.width('100%').padding({left:15,right:16})
           },(x:Step)=>x.id+'-'+x.revision)

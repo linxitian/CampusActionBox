@@ -21,6 +21,21 @@ export function previewTerms(s:Snapshot,d?:Draft):Semester[] {
   return term?[term,...s.semesters.filter(t=>t.id!==term.id)]:s.semesters
 }
 
+export function previewCalendar(state:State,d:Draft):CalendarHint|Semester|undefined {
+  if(d.calendar)return d.calendar
+  const s=state.schedule
+  const ids=new Set<string>()
+  for(const op of d.operations) {
+    if(op.op==='UPSERT_ITEM') {
+      for(const row of (op as UpsertItem).value.pendingCourses ?? [])if(row.semesterId)ids.add(row.semesterId)
+    } else if(op.op==='UPSERT_COURSE_RULE')ids.add((op as UpsertCourseRule).value.semesterId)
+  }
+  if(ids.size>1)return undefined
+  if(ids.size)return s.semesters.find(t=>ids.has(t.id)) ?? s.pendingCalendars?.find(t=>ids.has(t.id))
+  return s.semesters.find(t=>t.id===state.options.termId) ??
+    (s.semesters.length===1?s.semesters[0]:!s.semesters.length && s.pendingCalendars?.length===1?s.pendingCalendars[0]:undefined)
+}
+
 export function applyCalendar(state:State,d:Draft):void {
   const hint=d.calendar
   if (!hint || !d.operations.some(o=>o.op==='UPSERT_ITEM' && (o as UpsertItem).value.kind==='COURSE')) return
@@ -29,8 +44,9 @@ export function applyCalendar(state:State,d:Draft):void {
   const old=s.semesters.find(t=>t.id===hint.id)
   if (old) {
     requireRule(term && term.week1Monday===old.week1Monday && term.timezone===old.timezone &&
-      term.weekCount>=old.weekCount && old.periods.every(p=>term.periods.some(q=>q.periodNo===p.periodNo &&
-      q.startMinute===p.startMinute && q.endMinute===p.endMinute)),'请先核对已有学期的日期和节次')
+      term.weekCount>=old.weekCount && old.periods.every(p=>!s.courseRules.some(r=>r.semesterId===old.id &&
+        r.startPeriod<=p.periodNo && r.endPeriod>=p.periodNo) || term.periods.some(q=>q.periodNo===p.periodNo &&
+        q.startMinute===p.startMinute && q.endMinute===p.endMinute)),'这会改变已有课程的时间，请先在学期设置中核对')
   }
   s.pendingCalendars=(s.pendingCalendars ?? []).filter(t=>t.id!==hint.id)
   if (term) {
@@ -86,14 +102,14 @@ export function setDraftCalendar(d:Draft,hint:CalendarHint):void {
   }
 }
 
-export function bindSemester(s:Snapshot,t:Semester):number {
+export function bindSemester(s:Snapshot,t:Semester,allowUnbound=true):number {
   let count=0
   s.pendingCalendars=(s.pendingCalendars ?? []).filter(h=>h.id!==t.id)
   for (const i of s.items) {
     if(!i.pendingCourses?.length || !live(i.status))continue
     const rest:PendingCourse[]=[]
     for(const slot of i.pendingCourses) {
-      const rule=bindSlot(i.id,slot,t)
+      const rule=allowUnbound || slot.semesterId?bindSlot(i.id,slot,t):undefined
       if(rule) {
         s.courseRules.push(rule)
         count++

@@ -281,6 +281,28 @@ export function axisMarks(periods:Period[],cursor:number,scale:number):AxisMark[
   return rows
 }
 
+export interface SlotTarget {
+  id:string
+  left:number
+  top:number
+  width:number
+  height:number
+}
+
+// Expand a small card only into empty grid space. The native card that actually
+// contains a touch must win even if several neighbouring 48-vp targets overlap.
+export function nearestSlot(targets:SlotTarget[],x:number,y:number):string {
+  let best=Infinity,chosen=''
+  for(const t of targets) {
+    const dx=Math.abs(x-t.left-t.width/2),dy=Math.abs(y-t.top-t.height/2)
+    if(dx<=t.width/2 && dy<=t.height/2)return t.id
+    if(dx>Math.max(24,t.width/2) || dy>Math.max(24,t.height/2))continue
+    const cost=Math.max(0,dx-t.width/2)**2+Math.max(0,dy-t.height/2)**2
+    if(cost<best) {best=cost;chosen=t.id}
+  }
+  return chosen
+}
+
 export function dragOffset(start:number,end:number,edge:number,dy:number,scale:number):number {
   const min=Math.min((end-start)*scale,19)
   const low=edge>0?min-(end-start)*scale:-start*scale

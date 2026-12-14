@@ -1,12 +1,12 @@
 import { Model, uuid, action } from './Model'
 import { snapshot, copy, DraftRecord, State, Action } from '../domain/State'
 import { Draft, PlanRequest, Item, Ambiguity } from '../domain/Contracts'
-import { isManual, onlyUntimed, repeatSource, confirmDraft, changedTargets, previewRequest, draftItems, previewRows, DiffRow } from '../domain/Draft'
+import { isManual, onlyUntimed, repeatSource, confirmDraft, changedTargets, previewRequest, draftItems, DiffRow } from '../domain/Draft'
 import { devicePlan } from '../data/Device'
 import { improve, solveChecked, Solution } from '../domain/Horizon'
 import { validatePlan } from '../domain/Planner'
 import { requireRule } from '../domain/Rules'
-import { savedRows, canResumeWithoutPrompt, revisedInput, nonempty, priorPreview, fingerprint, unusedImages } from '../domain/SavedDrafts'
+import { capturePreview, needsReviewFor, savedRows, canResumeWithoutPrompt, revisedInput, nonempty, priorPreview, fingerprint, unusedImages } from '../domain/SavedDrafts'
 import { autoSteps } from '../domain/AutoSteps'
 import { workingDraft, participate, workItems, remember, threadKey, planSummary } from '../domain/Dialogue'
 import { pendingItems, textDraft, upgradePreview } from '../domain/Pending'
@@ -282,14 +282,14 @@ export class ImportFlow {
         if (upgraded) {
           const record=copy(this.record)
           record.draft=d
-          record.previewRows=previewRows(this.vm.data,d)
+          capturePreview(this.vm.data,record,Date.now())
           this.record=record
           await this.save()
         }
-        this.needsReview=!this.blocked && (d.baseRevision!==this.vm.schedule.revision ||
+        this.needsReview=needsReviewFor(this.record) && !this.blocked && (d.baseRevision!==this.vm.schedule.revision ||
           (!d.plan && !d.planDeferred && !onlyUntimed(d) && !!d.operations.length) ||
           (!this.record.repeatedSource && repeatSource(this.vm.data,this.record.hash)))
-        if(!this.needsReview && d.plan) {
+        if(needsReviewFor(this.record) && !this.needsReview && d.plan) {
           try {validatePlan(previewRequest(this.vm.data,d,Date.now(),d.plan.requestId),d.plan)}
           catch(_){this.needsReview=true}
         }
@@ -347,7 +347,7 @@ export class ImportFlow {
     const next=copy(this.record)
     next.previous=remember?next.draft:null
     next.draft=d
-    next.previewRows=previewRows(this.vm.data,d)
+    capturePreview(this.vm.data,next,Date.now())
     if (this.instruction && this.busy==='正在修改这份预览')next.pendingInstruction=''
     next.lastInput={text:next.text,images:next.images,referenceAt:next.referenceAt,hash:next.hash}
     next.status='READY'
@@ -590,7 +590,7 @@ export class ImportFlow {
         next.repeatedSource=repeated
         d.draftRevision++
         next.draft=d
-        next.previewRows=previewRows(this.vm.data,d)
+        capturePreview(this.vm.data,next,Date.now())
         this.record=next
         await this.save(true)
         this.needsReview=false

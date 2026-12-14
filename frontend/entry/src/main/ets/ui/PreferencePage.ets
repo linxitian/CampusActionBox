@@ -1,5 +1,5 @@
 import { ImportFlow } from '../app/ImportFlow'
-import { setDraftCalendar } from '../domain/Pending'
+import { setDraftCalendar,previewCalendar } from '../domain/Pending'
 import { Chat } from './Chat'
 import { recall, remember } from '../domain/Dialogue'
 import { Model, action, uuid } from '../app/Model'
@@ -31,8 +31,7 @@ export struct TermPage {
     const partial=this.vm.schedule.pendingCalendars
     const current=terms.find(t=>t.id===this.vm.data.options.termId) ?? terms[0]
     if(this.flow) {
-      const owner=this.flow.items.flatMap(i=>i.pendingCourses ?? []).find(r=>!!r.semesterId)?.semesterId
-      this.setTerm(this.flow.draft?.calendar ?? terms.find(t=>t.id===owner) ?? partial?.find(t=>t.id===owner) ?? current)
+      this.setTerm(this.flow.draft?previewCalendar(this.vm.data,this.flow.draft):current)
     } else this.setTerm(partial?.length===1?partial[0]:current)
     this.base=this.vm.schedule.revision
   }
@@ -68,6 +67,7 @@ export struct TermPage {
             Text('只修改这份预览。暂时不确定的信息可以留空，确认导入后才会保存。').fontColor(INK).fontSize(14).width('100%')
           } else if (this.vm.schedule.semesters.length) {
             Select(this.vm.schedule.semesters.map((t:Semester):SelectOption=>{return {value:t.name}}))
+              .accessibilityText('选择学期，'+(this.vm.schedule.semesters.find(t=>t.id===this.sid)?.name || '添加学期')).height(48)
               .value(this.vm.schedule.semesters.find(t=>t.id===this.sid)?.name || '添加学期')
               .onSelect((index:number)=>this.setTerm(this.vm.schedule.semesters[index])).width('100%')
           }
@@ -244,7 +244,7 @@ export struct PreferencePage {
         Column({space:14}) {
           Row({space:6}) {
             ForEach(['可安排','不安排','优先安排'],(v:string,j:number)=>{
-              Button(v).fontSize(14).layoutWeight(1).height(42)
+              Button(v).fontSize(14).layoutWeight(1).height(48)
               .fontColor(this.selected.kind===['AVAILABLE','PROTECTED','PREFERRED'][j]?Color.White:INK)
               .backgroundColor(this.selected.kind===['AVAILABLE','PROTECTED','PREFERRED'][j]?FILL:TINT)
               .onClick(()=>this.update((r:WindowFields)=>{r.kind=['AVAILABLE','PROTECTED','PREFERRED'][j]}))
@@ -259,10 +259,11 @@ export struct PreferencePage {
               change:(v:string)=>this.update((f:WindowFields)=>{f.to=v})}).layoutWeight(1)
           }.width('100%')
           Text('结束早于开始时，按跨午夜处理。').width('100%').fontSize(13).fontColor(SUB)
-          Row({space:4}) {
+          Flex({wrap:FlexWrap.Wrap,justifyContent:FlexAlign.Start}) {
             ForEach(DAYS,(d:string,i:number)=>{
               Button(d).fontSize(14).fontColor(this.selected.days.includes(i+1)?Color.White:INK).padding(0)
-                .height(40).layoutWeight(1).backgroundColor(this.selected.days.includes(i+1)?FILL:TINT)
+                .height(48).width('23%').margin({right:'2%',bottom:6}).accessibilityText('星期'+d+(this.selected.days.includes(i+1)?'，已选择':''))
+                .backgroundColor(this.selected.days.includes(i+1)?FILL:TINT)
                 .onClick(()=>this.update((f:WindowFields)=>{
                   f.date=''
                   if(f.days.includes(i+1))f.days=f.days.filter(n=>n!==i+1)
@@ -295,16 +296,18 @@ export struct PreferencePage {
           Column({space:4}) {
             Text(g.label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(TEXT)
             Text(g.summary).fontSize(13).fontColor(SUB)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start).onClick(()=>this.show(g))
+          }.layoutWeight(1).constraintSize({minHeight:48}).alignItems(HorizontalAlign.Start).onClick(()=>this.show(g))
           IconButton({icon:$r('app.media.ic_edit'),label:'修改',px:17,tint:INK,press:()=>this.show(g)})
           IconButton({icon:$r('app.media.ic_trash'),label:'删除',px:17,tint:SUB,press:()=>this.remove(g,false)})
-          Toggle({type:ToggleType.Switch,isOn:true}).onChange((v:boolean)=>{if(!v)this.remove(g,true)})
+          Toggle({type:ToggleType.Switch,isOn:true}).width(36).height(20)
+            .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText(g.label+'，'+g.summary).onChange((v:boolean)=>{if(!v)this.remove(g,true)})
         }.width('100%').padding({left:16,right:10,top:9,bottom:9})
       },(g:RuleGroup)=>JSON.stringify(g))
       ForEach(compactRules(this.disabledRules),(g:RuleGroup)=>{
         Row() {
           Text(g.label+'  '+g.summary).fontSize(14).fontColor(SUB).layoutWeight(1)
-          Toggle({type:ToggleType.Switch,isOn:false}).onChange((v:boolean)=>{
+          Toggle({type:ToggleType.Switch,isOn:false}).width(36).height(20)
+            .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('恢复'+g.label+'，'+g.summary).onChange((v:boolean)=>{
             if(v) {
               const p=copy(this.pref)
               p.rules=p.rules.concat(this.disabledRules.filter((r:AvailabilityRule,j:number)=>g.positions.includes(j)))
@@ -334,16 +337,18 @@ export struct PreferencePage {
       }.width('100%')
       Row() {
         Text('允许拆分新任务').fontColor(TEXT).fontSize(16).layoutWeight(1)
-        Toggle({type:ToggleType.Switch,isOn:this.pref.defaultSplittable!==false}).onChange((v:boolean)=>{
+        Toggle({type:ToggleType.Switch,isOn:this.pref.defaultSplittable!==false}).width(36).height(20)
+          .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('允许拆分新任务').onChange((v:boolean)=>{
           const p=copy(this.pref);p.defaultSplittable=v;this.pref=p
         })
-      }
+      }.constraintSize({minHeight:48})
       Row() {
         Text('优先保留原有时间').fontColor(TEXT).fontSize(16).layoutWeight(1)
-        Toggle({type:ToggleType.Switch,isOn:this.pref.preserveExistingPlans}).onChange((v:boolean)=>{
+        Toggle({type:ToggleType.Switch,isOn:this.pref.preserveExistingPlans}).width(36).height(20)
+          .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('优先保留原有时间').onChange((v:boolean)=>{
           const p=copy(this.pref);p.preserveExistingPlans=v;this.pref=p
         })
-      }
+      }.constraintSize({minHeight:48})
     }.width('100%').padding(16).borderRadius(18).backgroundColor(CARD)
   }
   @Builder
@@ -377,7 +382,7 @@ export struct PreferencePage {
       Row() {
         Text('和 AI 商量作息').fontColor(TEXT).fontSize(17).fontWeight(FontWeight.Medium).layoutWeight(1)
         if (this.turns.length) {
-          Button(this.showTurns?'收起对话':'对话 · '+this.turns.length).fontSize(13).height(36)
+          Button(this.showTurns?'收起对话':'对话 · '+this.turns.length).fontSize(13).height(48)
             .fontColor(INK).backgroundColor(TINT).onClick(()=>{this.showTurns=!this.showTurns})
         }
       }.width('100%')

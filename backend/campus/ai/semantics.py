@@ -106,7 +106,8 @@ def allocate(steps: list[Step], minutes: int):
 def scoped_preferences(patch: PreferencePatch, instruction: str, local_day: date) -> PreferencePatch:
     """A single explicit relative day must never become a repeating rule."""
     if not patch.rules or re.search(
-        r"每|周|星期|礼拜|一直|长期|开始|以后|起都|平时|工作日|连续|未来|接下来|从.+起", instruction
+        r"每|周|星期|礼拜|一直|长期|从(?:今|明|后)天开始|以后|起都|平时|工作日|连续|未来|接下来|从.+起",
+        instruction,
     ):
         return patch
     if not re.search(r"今天|今日|今晚|明天|明晚|明早|明日|后天", instruction):

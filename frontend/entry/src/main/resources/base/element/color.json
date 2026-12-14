@@ -103,6 +103,26 @@
     {
       "name": "blush",
       "value": "#FFE7EE"
+    },
+    {
+      "name": "banner_stroke",
+      "value": "#7CFFFFFF"
+    },
+    {
+      "name": "photo_stroke",
+      "value": "#76005ABB"
+    },
+    {
+      "name": "toast_bg",
+      "value": "#FA232530"
+    },
+    {
+      "name": "toast_stroke",
+      "value": "#1A000000"
+    },
+    {
+      "name": "toast_action",
+      "value": "#90CAFF"
     }
   ]
 }

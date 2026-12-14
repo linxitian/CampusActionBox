@@ -172,16 +172,18 @@ export struct Settings {
       EntryField({label:'截止前',value:this.due,change:(s:string)=>{this.due=s}})
       Row() {
         Text('到期提示').fontSize(16).fontColor(TEXT).layoutWeight(1)
-        Toggle({type:ToggleType.Switch,isOn:this.options.overdue}).onChange((value:boolean)=>{
+        Toggle({type:ToggleType.Switch,isOn:this.options.overdue}).width(36).height(20)
+          .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('到期提示').onChange((value:boolean)=>{
           this.update((o:Options)=>{o.overdue=value})
         })
-      }.width('100%')
+      }.width('100%').constraintSize({minHeight:48})
       Row() {
         Text('重要规划变化').fontSize(16).fontColor(TEXT).layoutWeight(1)
-        Toggle({type:ToggleType.Switch,isOn:this.options.notifyChanges}).onChange((value:boolean)=>{
+        Toggle({type:ToggleType.Switch,isOn:this.options.notifyChanges}).width(36).height(20)
+          .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('重要规划变化提醒').onChange((value:boolean)=>{
           this.update((o:Options)=>{o.notifyChanges=value})
         })
-      }.width('100%')
+      }.width('100%').constraintSize({minHeight:48})
     }.width('100%').backgroundColor(CARD).borderRadius(18).padding(16)
   }
 
@@ -191,7 +193,7 @@ export struct Settings {
       Text('颜色模式').fontColor(TEXT).fontSize(17).fontWeight(FontWeight.Medium).width('100%')
       Row({space:6}) {
         ForEach(['跟随系统','浅色','深色'],(label:string,index:number)=>{
-          Button(label).fontSize(14).padding(5).layoutWeight(1).height(44)
+          Button(label).fontSize(14).padding(5).layoutWeight(1).height(48)
             .fontColor(this.options.theme===['system','light','dark'][index]?Color.White:INK)
             .backgroundColor(this.options.theme===['system','light','dark'][index]?FILL:TINT)
             .onClick(()=>this.update((o:Options)=>{o.theme=['system','light','dark'][index]}))
@@ -199,20 +201,23 @@ export struct Settings {
       }.width('100%')
       Row() {
         Text('课表默认视图').fontSize(16).fontColor(TEXT).layoutWeight(1)
-        Select([{value:'周视图'},{value:'日视图'}]).value(this.options.view==='week'?'周视图':'日视图')
+        Select([{value:'周视图'},{value:'日视图'}])
+          .accessibilityText('课表默认视图，'+(this.options.view==='week'?'周视图':'日视图')).height(48).value(this.options.view==='week'?'周视图':'日视图')
           .onSelect((index:number)=>this.update((o:Options)=>{o.view=index?'day':'week'}))
       }.width('100%')
       Row() {
         Text('每周开始于').fontSize(16).fontColor(TEXT).layoutWeight(1)
-        Select([{value:'周一'},{value:'周日'}]).value(this.options.weekStart===1?'周一':'周日')
+        Select([{value:'周一'},{value:'周日'}])
+          .accessibilityText('每周开始于'+(this.options.weekStart===1?'周一':'周日')).height(48).value(this.options.weekStart===1?'周一':'周日')
           .onSelect((index:number)=>this.update((o:Options)=>{o.weekStart=index?7:1}))
       }.width('100%')
       Row() {
         Text('减少动态效果').fontSize(16).fontColor(TEXT).layoutWeight(1)
-        Toggle({type:ToggleType.Switch,isOn:this.options.reducedMotion}).onChange((v:boolean)=>{
+        Toggle({type:ToggleType.Switch,isOn:this.options.reducedMotion}).width(36).height(20)
+          .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('减少动态效果').onChange((v:boolean)=>{
           this.update((o:Options)=>{o.reducedMotion=v})
         })
-      }.width('100%')
+      }.width('100%').constraintSize({minHeight:48})
     }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
   }
   build() {
@@ -228,9 +233,9 @@ export struct Settings {
             this.notifications()
           } else if (this.route.id==='profile') {
             Image(this.avatar || $r('app.media.cab_icon')).width(86).height(86).borderRadius(28)
-            Button('从相册选择头像').fontColor(INK).backgroundColor(TINT).onClick(()=>this.chooseAvatar())
+            Button('从相册选择头像').height(48).fontColor(INK).backgroundColor(TINT).onClick(()=>this.chooseAvatar())
             if (this.avatar) {
-              Button('恢复默认头像').backgroundColor(Color.Transparent).fontColor(SUB).onClick(()=>{this.avatar=''})
+              Button('恢复默认头像').height(48).backgroundColor(Color.Transparent).fontColor(SUB).onClick(()=>{this.avatar=''})
             }
             EntryField({label:'昵称',value:this.nickname,hint:'我的校园',change:(s:string)=>{this.nickname=s}})
               .padding(16).backgroundColor(CARD).borderRadius(18)

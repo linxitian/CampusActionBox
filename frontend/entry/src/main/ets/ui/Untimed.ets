@@ -50,12 +50,12 @@ export struct Untimed {
       }
       Text(this.reason(i)).fontSize(14).fontColor(INK).width('100%').padding({left:16,right:16})
       Row({space:4}) {
-        Button(this.ignored?'恢复提示':'忽略').height(40).fontSize(14).fontColor(SUB).backgroundColor(CARD)
+        Button(this.ignored?'恢复提示':'忽略').height(48).fontSize(14).fontColor(SUB).backgroundColor(CARD)
           .onClick(()=>this.hide([i.id]))
         Blank()
-        Button('编辑').height(40).fontSize(14).fontColor(SUB).backgroundColor(CARD)
+        Button('编辑').height(48).fontSize(14).fontColor(SUB).backgroundColor(CARD)
           .onClick(()=>this.vm.go('edit',i.id,i.pendingCourses?.[0]?.id ?? ''))
-        Button('与 AI 补全').height(40).fontSize(14).fontColor(INK).backgroundColor(TINT)
+        Button('与 AI 补全').height(48).fontSize(14).fontColor(INK).backgroundColor(TINT)
           .onClick(()=>this.flow.supplement(i.id))
       }.width('100%').padding({left:4,right:12,top:2})
     }.padding({bottom:12}).width('100%').backgroundColor(CARD).borderRadius(18)
@@ -81,7 +81,7 @@ export struct Untimed {
             }.padding(16).width('100%').backgroundColor(TINT).borderRadius(18)
             ForEach(this.items,(i:Item)=>{this.card(i)},(i:Item)=>i.id+'-'+i.revision+'-'+this.ignored)
             if (this.items.length>1) {
-              Button(this.ignored?'全部恢复提示':'忽略本页全部提示').height(42).fontColor(SUB).fontSize(14)
+              Button(this.ignored?'全部恢复提示':'忽略本页全部提示').height(48).fontColor(SUB).fontSize(14)
                 .backgroundColor(Color.Transparent).onClick(()=>this.hide(this.items.map((i:Item)=>i.id)))
             }
           } else { Empty({title:this.ignored?'没有已忽略的事项':'没有待补充的信息',

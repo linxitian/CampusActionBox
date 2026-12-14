@@ -249,3 +249,36 @@ test('initial setup is skippable and never reappears over previous work',async()
   assert.equal(p.breakMinutes,5)
   assert.equal(p.rules.length,21)
 })
+
+import {capturePreview,needsReviewFor} from '../../frontend/entry/src/main/ets/domain/SavedDrafts.ts'
+test('single item draft keeps its own title and unchanged step times without claiming a change',async()=>{
+  const db=new DB(),repo=await start(db)
+  const i=newItem('report','数据结构实验报告','PROJECT',repo.state.schedule.preferences)
+  i.estimatedMinutes=i.remainingMinutes=90
+  const split=steps(i)
+  await repo.command(action('init'),s=>{
+    s.schedule.items.push(i)
+    s.schedule.steps=split.steps
+    s.schedule.dependencies=split.dependencies
+    s.schedule.blocks=split.steps.map((x,j)=>newBlock('slot'+j,i,now+(60+60*j)*MINUTE,now+(90+60*j)*MINUTE,x.id))
+  })
+  const draft=workingDraft(repo.state,[i],'d',true,[],i.id)
+  draft.plan={operations:[{op:'REMOVE_BLOCK',blockId:'slot2'}]}
+  const rec={...blank('one'),manualPlan:true,draft,status:'READY',version:1}
+  capturePreview(repo.state,rec,now)
+  assert.equal(rec.previewRows.length,1)
+  assert.equal(rec.retainedSteps.length,2)
+  await repo.saveDraft(rec,0)
+  await repo.command(action('other',1,'MOVE'),s=>{
+    const b=s.schedule.blocks[1]
+    b.startAt=new Date(now+260*MINUTE).toISOString()
+    b.endAt=new Date(now+290*MINUTE).toISOString()
+  })
+  const read=await (await start(db)).getDraft('one')
+  assert.equal(titleFor(read),'规划 · 数据结构实验报告')
+  assert.ok(needsReviewFor(read))
+  const labels=stepTimes(read.previewRows,'Asia/Shanghai',read.retainedSteps)
+  assert.match(labels.get('report-1'),/保留.*10:00/)
+  assert.ok(!labels.has('report-2'))
+  assert.equal(needsReviewFor({...read,draft:{operations:[],plan:null}}),false)
+})

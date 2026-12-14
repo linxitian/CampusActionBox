@@ -1,10 +1,10 @@
-import type { DraftRecord,State } from './State'
+import type { DraftRecord,State,RetainedStep } from './State'
 import {copy} from './State'
 import {draftItems,draftSteps,draftBlocks,previewRows} from './Draft'
 import type {DiffRow} from './Draft'
 import {equal} from './Changes'
 import {dateTime} from './Views'
-import {ms} from './Time'
+import {ms,live} from './Time'
 import {timeHint} from './Pending'
 
 export function nonempty(d:DraftRecord):boolean {
@@ -30,7 +30,14 @@ export function savedRows(state:State,record:DraftRecord):DiffRow[] {
 }
 
 export function titleFor(d:DraftRecord):string {
-  if(d.manualPlan && d.status==='READY')return '整体时间规划'
+  if(d.manualPlan && d.status==='READY') {
+    if(d.draft?.planItemId) {
+      const id=d.draft.planItemId
+      const i=draftItems(d.draft).find(v=>v.id===id)
+      return i?'规划 · '+i.title:'单项时间规划'
+    }
+    return '整体时间规划'
+  }
   if (d.status==='READY' && d.draft) {
     const items=draftItems(d.draft)
     const titles=items.map(i=>i.title).filter(Boolean)
@@ -41,8 +48,22 @@ export function titleFor(d:DraftRecord):string {
     d.draft?.summary || '日程预览')
 }
 
+// A draft is a snapshot. Never substitute a later plan or include a removed block.
+export function capturePreview(state:State,d:DraftRecord,now:number):void {
+  if(!d.draft)return
+  d.previewRows=previewRows(state,d.draft)
+  const changed=new Set(d.previewRows.map(b=>b.id))
+  const steps=new Set(draftItems(d.draft).flatMap(i=>draftSteps(d.draft!,i.id)).filter(x=>live(x.status)).map(x=>x.id))
+  d.retainedSteps=state.schedule.blocks.filter(b=>b.stepId && steps.has(b.stepId) && b.status==='ACTIVE' &&
+    ms(b.endAt)>now && !changed.has(b.id)).map(b=>({stepId:b.stepId!,startAt:b.startAt}))
+}
+
+export function needsReviewFor(d:DraftRecord):boolean {
+  return !!(d.draft?.operations.length || d.draft?.plan?.operations.length)
+}
+
 // Only show times present in this preview. Committed sessions can change behind a draft.
-export function stepTimes(rows:DiffRow[],zone:string):Map<string,string> {
+export function stepTimes(rows:DiffRow[],zone:string,retained:RetainedStep[]=[]):Map<string,string> {
   const starts=new Map<string,number>()
   const counts=new Map<string,number>()
   for(const row of rows) {
@@ -50,10 +71,15 @@ export function stepTimes(rows:DiffRow[],zone:string):Map<string,string> {
     starts.set(row.stepId,Math.min(starts.get(row.stepId) ?? Infinity,ms(row.startAt)))
     counts.set(row.stepId,(counts.get(row.stepId) ?? 0)+1)
   }
+  const changed=new Set(starts.keys())
+  for(const r of retained) {
+    starts.set(r.stepId,Math.min(starts.get(r.stepId) ?? Infinity,ms(r.startAt)))
+    counts.set(r.stepId,(counts.get(r.stepId) ?? 0)+1)
+  }
   const labels=new Map<string,string>()
   for(const [key,start] of starts) {
     const n=counts.get(key) ?? 0
-    labels.set(key,'建议 '+dateTime(start,zone)+(n>1?' 起，共 '+n+' 段':''))
+    labels.set(key,(changed.has(key)?'建议 ':'保留 ')+dateTime(start,zone)+(n>1?' 起，共 '+n+' 段':''))
   }
   return labels
 }
@@ -98,6 +124,7 @@ export function revisedInput(current:DraftRecord,blank:DraftRecord,text:string,i
   if(!next.draft) {
     delete next.pendingInstruction
     delete next.previewRows
+    delete next.retainedSteps
   }
   return next
 }

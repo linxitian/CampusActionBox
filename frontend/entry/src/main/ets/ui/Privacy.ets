@@ -170,8 +170,9 @@ export struct Privacy {
                 Text('确认后保留原图').fontColor(TEXT).fontSize(17)
                 Text('保存在应用私有目录，不写入备份').fontColor(SUB).fontSize(13)
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-              Toggle({type:ToggleType.Switch,isOn:this.vm.data.options.keepImages})
-                .onChange((v:boolean)=>this.retention(v)).accessibilityText('确认后保留原图')
+              Toggle({type:ToggleType.Switch,isOn:this.vm.data.options.keepImages}).width(36).height(20)
+                .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('确认后保留原图')
+                .onChange((v:boolean)=>this.retention(v))
             }.width('100%').padding(16)
             MenuLine({title:'清除已保存原图',detail:this.originals+' 张',icon:$r('app.media.ic_photo'),
               press:()=>this.removeOriginals(false)}).enabled(this.originals>0).opacity(this.originals?1:0.6)

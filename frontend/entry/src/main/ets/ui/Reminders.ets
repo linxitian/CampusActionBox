@@ -61,9 +61,9 @@ export struct Reminders {
       MenuLine({title:this.vm.notifications && this.vm.systemReminders?'系统提醒':'应用内提醒',detail:this.vm.notificationNote,icon:$r('app.media.ic_bell'),press:()=>this.vm.go('settings','notifications')})
         .backgroundColor(CARD).borderRadius(16).margin({left:20,right:20})
       Row({space:8}) {
-        Button('全部 '+this.all.length).fontSize(14).height(40).fontColor(this.unreadOnly?INK:Color.White)
+        Button('全部 '+this.all.length).fontSize(14).height(48).fontColor(this.unreadOnly?INK:Color.White)
           .backgroundColor(this.unreadOnly?CARD:FILL).onClick(()=>{this.unreadOnly=false})
-        Button('未读 '+this.all.filter(n=>!n.read).length).fontSize(14).height(40).fontColor(this.unreadOnly?Color.White:INK)
+        Button('未读 '+this.all.filter(n=>!n.read).length).fontSize(14).height(48).fontColor(this.unreadOnly?Color.White:INK)
           .backgroundColor(this.unreadOnly?FILL:CARD).onClick(()=>{this.unreadOnly=true})
       }.padding({left:20,top:6,bottom:6}).width('100%')
       if (!this.displayed.length) { Empty({title:'暂无提醒',icon:$r('app.media.ic_bell')}) }

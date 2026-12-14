@@ -401,10 +401,11 @@ export class Model {
         const msgs=this.repo.state.messages
         const last=msgs[msgs.length-1] ?? ''
         const note=last.includes('前置进度') && (msgs.length!==priorLen || last!==priorLast)?last:''
+        this.advance(Date.now())
         this.notify(note?'已撤销 · '+note:'已撤销这次操作')
         await this.refresh()
         this.maintain()
-      }
+      } else this.notify('这项内容已有后续变化，没有可撤销的修改')
     } catch (e) { this.failure(e as Error) }
   }
 

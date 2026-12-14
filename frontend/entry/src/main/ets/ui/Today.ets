@@ -52,7 +52,7 @@ export struct Today {
   hero(b:Block|undefined) {
     Stack({alignContent:Alignment.TopEnd}) {
       Image($r('app.media.campus')).width('40%').height(96).objectFit(ImageFit.Contain)
-        .opacity(0.94).margin({right:-3,top:6}).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
+        .opacity($r('app.float.campus_alpha')).margin({right:-3,top:6}).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
         .geometryTransition(b && this.vm.motion(1)?'feature-'+b.itemId:'')
       Column({space:10}) {
         Row({space:7}) {
@@ -123,7 +123,7 @@ export struct Today {
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Glyph({icon:$r('app.media.ic_next'),tint:INK,px:20})
     }.width('100%').padding({left:20,right:16,top:14,bottom:14}).borderRadius(20)
-    .border({width:1,color:'#7CFFFFFF'})
+    .border({width:1,color:$r('app.color.banner_stroke')})
     .linearGradient({angle:106,colors:[[$r('app.color.frost'),0],[$r('app.color.tint'),0.65],[$r('app.color.sky'),1]]})
     .shadow({radius:16,offsetY:3,color:'#100459EC'}).onClick(()=>this.beginImport()).accessibilityGroup(true)
     .accessibilityText('AI 导入，添加截图或文字')
@@ -176,7 +176,7 @@ export struct Today {
             },(r:TaskRow)=>r.item.id+'-'+r.item.revision+'-'+r.risk+'-'+r.missing)
           }
           if (this.vm.data.lastPlan && (this.vm.data.lastPlan.operations.length || this.vm.data.lastPlan.unscheduled.length)) {
-            Text(this.vm.data.lastPlan?.explanation ?? '').fontSize(14).fontColor(SUB).padding(16).width('100%').backgroundColor(TINT)
+            Text('最近一次规划 · '+(this.vm.data.lastPlan?.explanation ?? '')).fontSize(14).fontColor(SUB).padding(16).width('100%').backgroundColor(TINT)
               .borderRadius(16).onClick(()=>this.vm.go('plan')).margin({top:18})
           }
         }.alignItems(HorizontalAlign.Start).width('100%').padding({left:20,right:20,bottom:20})
@@ -194,7 +194,7 @@ struct TimelineRow {
   @Local lineHeight:number=76
   build() {
     Row({space:4}) {
-      Text(hm(minuteOf(ms(this.slot.startAt),this.vm.zone))).fontSize(13).fontColor(SUB).width(40)
+      Text(hm(minuteOf(ms(this.slot.startAt),this.vm.zone))).fontSize(13).fontColor(SUB).width(43).maxLines(1).minFontSize(10).maxFontSize(13).maxFontScale(1.35)
       Stack() {
         Column().width(1.2).height(this.lineHeight).backgroundColor(this.slot.id===this.vm.day.upcoming?.id?FILL:$r('app.color.divider'))
         Circle({width:9,height:9}).fill(CARD).stroke(this.slot.id===this.vm.day.upcoming?.id?BLUE:$r('app.color.secondary'))

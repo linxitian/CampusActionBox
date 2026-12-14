@@ -122,8 +122,12 @@ export struct ImportPage {
             Stack({alignContent:Alignment.TopEnd}) {
               Image(fileUri.getUriFromPath(path)).width(92).height(94).borderRadius(12).objectFit(ImageFit.Cover)
                 .onClick(()=>this.vm.go('image',path))
-              IconButton({icon:$r('app.media.ic_close'),px:16,tint:Color.White,base:'#94000000',
-                label:'移除图片',press:()=>this.remove(path)}).scale({x:0.7,y:0.7})
+              Button({type:ButtonType.Normal}) {
+                Stack() {
+                  Glyph({icon:$r('app.media.ic_close'),px:16,tint:Color.White})
+                }.width(32).height(32).backgroundColor('#AC000000').borderRadius(16)
+              }.padding(0).height(48).width(48).backgroundColor(Color.Transparent)
+                .accessibilityText('移除第'+(this.flow.record.images.indexOf(path)+1)+'张图片').onClick(()=>this.remove(path))
             }
           },(path:string)=>path)
           if(this.flow.record.images.length<5) {
@@ -131,7 +135,7 @@ export struct ImportPage {
               Glyph({icon:$r('app.media.ic_plus'),tint:INK,px:23})
               Text(this.flow.record.images.length?'继续添加':'选择图片').fontSize(13).fontColor(INK)
             }.justifyContent(FlexAlign.Center).width(92).height(94).backgroundColor(TINT)
-              .borderRadius(12).border({width:1,style:BorderStyle.Dashed,color:'#65007AFF'})
+              .borderRadius(12).border({width:1,style:BorderStyle.Dashed,color:$r('app.color.photo_stroke')})
               .onClick(()=>this.addPhotos())
           }
         }
@@ -172,7 +176,7 @@ export struct ImportPage {
           if(this.flow.record.version || this.flow.record.text || this.flow.record.images.length) {
             Row({space:4}) {
               Text('输入自动保存在本机').fontSize(13).fontColor(SUB).layoutWeight(1)
-              Button('暂存').fontSize(14).fontColor(INK).height(38).backgroundColor(TINT)
+              Button('暂存').fontSize(14).fontColor(INK).height(48).backgroundColor(TINT)
                 .onClick(()=>this.flow.stash())
             }.width('100%')
           }
@@ -191,12 +195,12 @@ export struct ImportPage {
                 IconButton({icon:$r('app.media.ic_close'),label:'清空文字',px:17,tint:SUB,
                   press:()=>this.flow.input('',this.flow.record.images,this.flow.record.referenceAt)})
               }
-            }.height(32).width('100%')
+            }.constraintSize({minHeight:this.flow.record.text?48:32}).width('100%')
             TextArea({text:this.flow.record.text,placeholder:'输入通知、课表或一句待办，如“交表”…'})
               .fontSize(16).fontColor(TEXT).backgroundColor(BG).borderRadius(13).padding(12).height(156)
               .border({width:0.6,color:LINE}).maxLength(18000)
               .onChange((value:string)=>this.flow.input(value,this.flow.record.images,this.flow.record.referenceAt))
-            PasteButton().fontSize(15).fontColor(INK).iconColor(INK).backgroundColor(TINT)
+            PasteButton().height(48).fontSize(15).fontColor(INK).iconColor(INK).backgroundColor(TINT)
               .onClick((event:ClickEvent,result:PasteButtonOnClickResult)=>{
                 if (result===PasteButtonOnClickResult.SUCCESS) this.paste()
                 else this.vm.notify('未获得临时粘贴授权')
@@ -212,7 +216,7 @@ export struct ImportPage {
                 }
               }})
           } else {
-            Text('这是旧通知？补充发布时间').fontColor(INK).fontSize(14).width('100%').height(36)
+            Text('这是旧通知？补充发布时间').fontColor(INK).fontSize(14).width('100%').constraintSize({minHeight:48})
               .onClick(()=>{this.expandedFor=this.flow.record.id})
           }
           Text('仅在你发起识别时发送本次内容和必要日程。原图默认在确认或取消后移除。')
@@ -242,7 +246,7 @@ export struct ImportPage {
           Text(this.flow.error).fontColor(DANGER).fontSize(14).width('100%')
         }
         if ((this.flow.record.text.trim() || this.flow.record.images.length) && !this.flow.busy && !this.saving) {
-          Button(this.flow.record.images.length?'保留原图，直接导入日程':'按原文直接导入日程').height(38).fontColor(INK).fontSize(14)
+          Button(this.flow.record.images.length?'保留原图，直接导入日程':'按原文直接导入日程').height(48).fontColor(INK).fontSize(14)
             .backgroundColor(Color.Transparent).onClick(()=>this.flow.simple())
         }
         MainButton({label:this.flow.busy || (this.saving?'正在读取图片':this.flow.error?'重试识别':'开始识别'),

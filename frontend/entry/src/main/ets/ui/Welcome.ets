@@ -59,7 +59,7 @@ export struct Welcome {
       }.width('100%')
       Row({space:6}) {
         ForEach(options,(n:number)=>{
-          Button(duration(n)).layoutWeight(1).height(40).borderRadius(12).fontSize(14)
+          Button(duration(n)).layoutWeight(1).height(48).borderRadius(12).fontSize(14)
             .backgroundColor(this.selected(group)===n?FILL:TINT).fontColor(this.selected(group)===n?Color.White:INK).onClick(()=>this.choose(group,n))
         },(n:number)=>label+n+'-'+this.selected(group))
       }.width('100%')
@@ -70,13 +70,13 @@ export struct Welcome {
     Column() {
       Row() {
         Text('开始使用').fontWeight(FontWeight.Bold).fontSize(22).fontColor(TEXT).layoutWeight(1)
-        Button('跳过').height(46).fontSize(16).backgroundColor(Color.Transparent).fontColor(INK)
+        Button('跳过').height(48).fontSize(16).backgroundColor(Color.Transparent).fontColor(INK)
           .onClick(()=>this.finish(true))
       }.width('100%').padding({left:20,right:8}).height(58)
       Scroll() {
         Column({space:14}) {
           Stack({alignContent:Alignment.BottomEnd}) {
-            Image($r('app.media.campus')).width('40%').height(100).objectFit(ImageFit.Contain).hitTestBehavior(HitTestMode.None)
+            Image($r('app.media.campus')).width('40%').height(100).objectFit(ImageFit.Contain).opacity($r('app.float.campus_alpha')).hitTestBehavior(HitTestMode.None)
             Column({space:9}) {
               Image($r('app.media.spark')).width(31).height(31)
               Text('校园行动箱').fontSize(23).fontWeight(FontWeight.Bold).fontColor(TEXT)

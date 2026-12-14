@@ -55,13 +55,13 @@ export struct PageBar {
         if (this.interceptBack) this.onBack()
         else this.vm.back()
       }})
-      Text(this.title).fontSize(21).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+      Text(this.title).fontSize(21).minFontSize(16).maxFontSize(21).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
       if (this.actionText) {
         Button(this.actionText).backgroundColor(Color.Transparent).fontColor(INK)
-          .fontSize(16).height(48).padding({left:12,right:12}).enabled(this.enabledAction)
+          .fontSize(16).height(48).constraintSize({minWidth:48,maxWidth:'44%'}).padding({left:10,right:10}).enabled(this.enabledAction)
           .onClick(()=>this.action())
       }
-    }.padding({left:6,right:10}).width('100%').height(58).backgroundColor(BG)
+    }.padding({left:6,right:10}).width('100%').constraintSize({minHeight:58}).backgroundColor(BG)
   }
 }
 
@@ -82,10 +82,10 @@ export struct MainButton {
         } else if(this.icon) {
           Glyph({icon:this.icon,px:20,tint:this.secondary?INK:Color.White})
         }
-        Text(this.label).fontSize(16).fontWeight(FontWeight.Medium)
+        Text(this.label).fontSize(16).minFontSize(13).maxFontSize(16).maxLines(2).textAlign(TextAlign.Center).fontWeight(FontWeight.Medium)
           .fontColor(this.destructive?DANGER:this.secondary?INK:Color.White)
       }.justifyContent(FlexAlign.Center).width('100%')
-    }.width('100%').height(50).borderRadius(16)
+    }.width('100%').height('auto').constraintSize({minHeight:50}).padding({left:8,right:8,top:9,bottom:9}).borderRadius(16)
     .backgroundColor(this.destructive?$r('app.color.rose'):this.secondary?TINT:FILL)
     .enabled(this.active && !this.loading).onClick(()=>this.press())
   }
@@ -181,7 +181,7 @@ export struct SectionTitle {
     Row() {
       Text(this.title).fontSize(this.small?18:22).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1)
       if (this.trailing) {
-        Text(this.trailing).fontSize(14).fontColor(SUB).onClick(()=>this.press())
+        Text(this.trailing).fontSize(14).fontColor(SUB).constraintSize({minWidth:48,maxWidth:'52%',minHeight:48}).textAlign(TextAlign.End).onClick(()=>this.press())
       }
     }.width('100%').alignItems(VerticalAlign.Center)
   }
@@ -195,10 +195,13 @@ export struct Metric {
   @Param animate:boolean=true
   build() {
     Column({space:5}) {
-      Text(this.value).fontSize(this.px).fontColor(TEXT).fontWeight(FontWeight.Bold).maxLines(1).minFontSize(14).maxFontSize(this.px)
+      Text(this.value.length>=6?this.value.replace('小时','时').replace('分钟','分'):this.value)
+        .width('100%').textAlign(TextAlign.Center).fontSize(this.px).fontColor(TEXT).fontWeight(FontWeight.Bold)
+        .maxLines(1).minFontSize(10).maxFontSize(this.px).maxFontScale(this.value.length>=5?1.2:1.5)
         .contentTransition(this.animate?new NumericTextTransition({flipDirection:FlipDirection.DOWN,enableBlur:false}):undefined)
-      Text(this.caption).fontSize(12).fontColor(SUB).maxLines(1)
-    }.width('100%').accessibilityGroup(true)
+      Text(this.caption).fontSize(12).fontColor(SUB).minFontSize(10).maxFontSize(12).maxFontScale(1.4)
+        .width('100%').maxLines(1).textAlign(TextAlign.Center)
+    }.width('100%').accessibilityGroup(true).accessibilityText(this.caption+'，'+this.value)
   }
 }
 
@@ -264,7 +267,7 @@ export struct EntryField {
           .borderRadius(13).padding(13).height(116).onChange((s:string)=>this.change(s))
           .accessibilityText(this.label)
       } else {
-        TextInput({text:this.value,placeholder:this.hint}).height(48).fontSize(16).fontColor(TEXT)
+        TextInput({text:this.value,placeholder:this.hint}).constraintSize({minHeight:48}).fontSize(16).fontColor(TEXT)
         .type(this.secret?InputType.Password:this.numeric?InputType.Number:InputType.Normal)
         .cancelButton({style:CancelButtonStyle.INPUT})
         .backgroundColor(SOFT).borderRadius(13).padding({left:13,right:13}).onChange((s:string)=>this.change(s))
@@ -292,19 +295,21 @@ export struct RootHeading {
     Column({space:2}) {
       Row() {
         Text(this.text).fontSize(34-this.shrink).fontWeight(FontWeight.Bold).fontColor(TEXT)
-          .maxLines(1).layoutWeight(1)
+          .minFontSize(20).maxFontSize(34-this.shrink).maxFontScale(1.45).maxLines(1).layoutWeight(1)
         this.tools()
       }.width('100%').constraintSize({minHeight:48})
       Row({space:5}) {
         Row({space:5}) {
-          Text(this.subtitle).fontSize(14).fontColor(SUB).fontWeight(FontWeight.Medium)
+          Text(this.subtitle).fontSize(14).maxFontScale(1.45).fontColor(SUB).fontWeight(FontWeight.Medium)
             .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
           if(this.showDate) {Glyph({icon:$r('app.media.ic_down'),px:15,tint:SUB})}
-        }.onClick(()=>{if(this.showDate)this.pick()})
+        }.constraintSize({maxWidth:this.trailing?'71%':'100%'}).onClick(()=>{if(this.showDate)this.pick()})
+        .responseRegion({x:0,y:-13,width:'100%',height:48})
+        .accessibilityGroup(true).accessibilityText(this.subtitle+(this.showDate?'，选择日期':''))
         Blank()
         if(this.trailing) {
           Text(this.trailing).fontColor(INK).fontSize(14).onClick(()=>this.reset())
-            .responseRegion({x:-5,y:-10,width:'120%',height:42})
+            .responseRegion({x:-5,y:-13,width:'120%',height:48})
         }
       }.width('100%').constraintSize({minHeight:21}).padding({right:8})
     }.alignItems(HorizontalAlign.Start).width('100%')

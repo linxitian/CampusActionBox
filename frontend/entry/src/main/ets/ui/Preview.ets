@@ -5,10 +5,10 @@ import { Model } from '../app/Model'
 import { ImportFlow } from '../app/ImportFlow'
 import {
   Item, Step, Draft, DraftOperation, CourseRule, Ambiguity, Unscheduled, DeleteDraftObject,
-  UpsertCourseException, PendingCourse, Period
+  UpsertCourseException, PendingCourse, Period, CalendarHint, Semester
 } from '../domain/Contracts'
 import { onlyUntimed, changeSlot, draftSteps, draftRules, draftBlocks, drop, targetId, cardContent, DiffRow } from '../domain/Draft'
-import { guidanceFor, courseHint, weekHint, timeHint, previewTerms } from '../domain/Pending'
+import { guidanceFor, courseHint, weekHint, timeHint, previewTerms, previewCalendar } from '../domain/Pending'
 import { ms, hm, periodLabel, teachingWeeks } from '../domain/Time'
 import { dateTime, timeLabel, localInput, parseTime, duration, DAYS, reasonText } from '../domain/Views'
 import {
@@ -41,7 +41,7 @@ export struct Preview {
   }
 
   @Computed
-  get stepSchedule():Map<string,string> {return stepTimes(this.flow.rows,this.vm.zone)}
+  get stepSchedule():Map<string,string> {return stepTimes(this.flow.rows,this.vm.zone,this.flow.record.retainedSteps)}
 
   label(i:Item):string {
     const d=this.viewDraft
@@ -111,9 +111,8 @@ export struct Preview {
     return [x.status==='COMPLETED'?'已完成':before.length?'先完成第 '+before.join('、')+' 步':'',
       x.deadlineAt?dateTime(ms(x.deadlineAt),this.vm.zone)+' 截止':''].filter(v=>!!v).join(' · ')
   }
-  periodTimes():string {
-    return (this.viewDraft.calendar?.periods ?? []).map((p:Period)=>'第'+p.periodNo+'节 '+hm(p.startMinute)+'–'+hm(p.endMinute)).join('　')
-  }
+  @Computed
+  get academic():CalendarHint|Semester|undefined {return previewCalendar(this.vm.data,this.viewDraft)}
   edited(id:string):boolean {return this.flow.highlights.includes(id)}
   editor(i:Item,child:string=''):void {this.vm.go('editDraft',i.id,child)}
   editTime(r:DiffRow):void {
@@ -132,17 +131,17 @@ export struct Preview {
       Text(q.message).fontSize(14).fontColor(q.blocking?DANGER:SUB).width('100%')
       if (q.courseChange) {
         Row({space:10}) {
-          Button('核对课次').height(46).fontColor(INK).backgroundColor(TINT).onClick(()=>{
+          Button('核对课次').height(48).fontColor(INK).backgroundColor(TINT).onClick(()=>{
             const index=this.viewDraft.ambiguities.findIndex(a=>JSON.stringify(a)===JSON.stringify(q))
             if (index>=0)this.vm.go('courseChange','',String(index))
           })
-          Button('跳过这项').height(46).fontColor(SUB).backgroundColor(CARD).onClick(()=>this.flow.modify((d:Draft)=>{
+          Button('跳过这项').height(48).fontColor(SUB).backgroundColor(CARD).onClick(()=>this.flow.modify((d:Draft)=>{
             const index=d.ambiguities.findIndex(a=>JSON.stringify(a)===JSON.stringify(q))
             if(index>=0)d.ambiguities.splice(index,1)
           }))
         }
       } else if ((q.field==='duplicate' || q.field==='review') && q.blocking) {
-        Button(q.field==='duplicate'?'仍要单独添加':'已核对').fontColor(INK).backgroundColor(TINT).height(42)
+        Button(q.field==='duplicate'?'仍要单独添加':'已核对').fontColor(INK).backgroundColor(TINT).height(48)
           .onClick(()=>this.flow.modify((d:Draft)=>{
             d.ambiguities=d.ambiguities.filter(a=>a.targetId!==q.targetId || a.field!==q.field || a.message!==q.message)
           }))
@@ -156,14 +155,14 @@ export struct Preview {
       Row({space:6}) {
         Glyph({icon:i.kind==='COURSE'?$r('app.media.ic_cap'):i.kind==='FIXED'?$r('app.media.ic_calendar'):$r('app.media.ic_note'),
           tint:INK,px:21})
-        Text(i.title).fontSize(17).minFontSize(15).maxFontSize(17).maxLines(2).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1).onClick(()=>this.editor(i))
-        if (this.vm.item(i.id)) {Text('更新').fontSize(12).fontColor(INK)}
+        Text(i.title).fontSize(17).minFontSize(15).maxFontSize(17).maxLines(2).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1).constraintSize({minHeight:48}).onClick(()=>this.editor(i))
+        if (this.vm.item(i.id) && !this.flow.record.manualPlan) {Text('更新').fontSize(12).fontColor(INK)}
         IconButton({icon:$r('app.media.ic_edit'),tint:INK,label:'编辑'+i.title,px:18,press:()=>this.editor(i)})
         IconButton({icon:$r('app.media.ic_close'),label:'移除'+i.title,tint:SUB,px:19,
           press:()=>this.flow.modify((draft:Draft)=>drop(draft,i.id,this.vm.schedule.steps))})
       }.width('100%')
       if (this.label(i)) {
-        Text(this.label(i)).fontSize(14).fontColor(SUB).lineHeight(22).width('100%').onClick(()=>this.editor(i))
+        Text(this.label(i)).fontSize(14).fontColor(SUB).lineHeight(22).width('100%').constraintSize({minHeight:48}).onClick(()=>this.editor(i))
       }
       if (i.description) {Text(i.description).fontSize(14).fontColor(SUB).width('100%').maxLines(3).textOverflow({overflow:TextOverflow.Ellipsis})}
       ForEach(draftRules(d,i.id),(r:CourseRule)=>{
@@ -173,7 +172,7 @@ export struct Preview {
           if (r.teacher || r.location) {
             Text([r.teacher,r.location].filter(v=>!!v).join(' · ')).fontSize(14).fontColor(SUB).width('100%')
           }
-        }.width('100%').onClick(()=>this.editor(i,r.id))
+        }.width('100%').constraintSize({minHeight:48}).onClick(()=>this.editor(i,r.id))
       },(r:CourseRule)=>r.id+'-'+r.weekday+'-'+r.startPeriod+'-'+r.endPeriod+'-'+r.weeks.join(','))
       ForEach(i.pendingCourses ?? [],(r:PendingCourse)=>{
         Column({space:5}) {
@@ -182,20 +181,20 @@ export struct Preview {
           if (r.teacher || r.location) {
             Text([r.teacher,r.location].filter(v=>!!v).join(' · ')).fontSize(14).fontColor(SUB).width('100%')
           }
-        }.width('100%').onClick(()=>this.editor(i,r.id))
+        }.width('100%').constraintSize({minHeight:48}).onClick(()=>this.editor(i,r.id))
       },(r:PendingCourse)=>JSON.stringify(r))
       if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') {
         Row({space:8}) {
           if(i.pendingTime || !draftSteps(d,i.id).length) {
-            Button(i.pendingTime?'自动规划步骤':'AI 拆解与规划').fontSize(13).fontColor(INK).backgroundColor(TINT).height(38)
+            Button(i.pendingTime?'自动规划步骤':'AI 拆解与规划').fontSize(13).fontColor(INK).backgroundColor(TINT).height(48)
               .onClick(()=>this.flow.planItem(i.id))
           }
           if (draftSteps(d,i.id).length) {
-            Text('共 '+draftSteps(d,i.id).length+' 步').fontColor(INK).fontSize(14)
+            Text('共 '+draftSteps(d,i.id).length+' 步').fontColor(INK).fontSize(14).constraintSize({minHeight:48,minWidth:48})
               .onClick(()=>{this.expanded=this.expanded===i.id?'':i.id})
           }
           Blank()
-          Button('添加步骤').fontSize(13).fontColor(INK).backgroundColor(TINT).height(38)
+          Button('添加步骤').fontSize(13).fontColor(INK).backgroundColor(TINT).height(48)
             .onClick(()=>this.editor(i,'addStep'))
         }.width('100%')
         if (draftSteps(d,i.id).length) {
@@ -213,10 +212,10 @@ export struct Preview {
               }.layoutWeight(1)
               Text(duration(x.estimatedMinutes)).fontSize(13).fontColor(SUB)
               if(x.status!=='COMPLETED') {Glyph({icon:$r('app.media.ic_next'),px:14,tint:SUB})}
-            }.width('100%').constraintSize({minHeight:42}).onClick(()=>{if(x.status!=='COMPLETED')this.editor(i,x.id)})
+            }.width('100%').constraintSize({minHeight:48}).onClick(()=>{if(x.status!=='COMPLETED')this.editor(i,x.id)})
           },(x:Step)=>x.id+'-'+x.estimatedMinutes+'-'+x.title+'-'+(this.stepSchedule.get(x.id) ?? ''))
           if (draftSteps(d,i.id).length>3) {
-            Text(this.expanded===i.id?'收起':'展开全部步骤').fontColor(INK).fontSize(14).height(38)
+            Text(this.expanded===i.id?'收起':'展开全部步骤').fontColor(INK).fontSize(14).constraintSize({minHeight:48})
               .onClick(()=>{this.expanded=this.expanded===i.id?'':i.id})
           }
         }
@@ -238,7 +237,8 @@ export struct Preview {
   }
 
   rowKey(i:Item):string {
-    return i.id+'-'+cardContent(this.viewDraft,i.id,this.vm.schedule.blocks)
+    return i.id+'-'+cardContent(this.viewDraft,i.id,this.vm.schedule.blocks)+'-'+
+      draftSteps(this.viewDraft,i.id).map(x=>this.stepSchedule.get(x.id) ?? '').join('|')
   }
 
   @Builder
@@ -257,16 +257,21 @@ export struct Preview {
         Column({space:7}) {
           Row() {
             Text('学期与节次').fontColor(TEXT).fontWeight(FontWeight.Bold).fontSize(16).layoutWeight(1)
-            Button('编辑').height(44).fontColor(INK).fontSize(15).backgroundColor(TINT)
+            Button('编辑').height(48).fontColor(INK).fontSize(15).backgroundColor(TINT)
               .onClick(()=>this.vm.go('editCalendar'))
           }.width('100%')
-          Text((this.viewDraft.calendar?.week1Monday?'第一周周一 '+this.viewDraft.calendar?.week1Monday:'开学日期待补')+
-            (this.viewDraft.calendar?.weekCount?' · '+(this.viewDraft.inferredWeekCount?'按课表暂取 ':'共 ')+this.viewDraft.calendar?.weekCount+' 周':''))
+          Text((this.academic?.week1Monday?'第一周周一 '+this.academic?.week1Monday:'开学日期待补')+
+            (this.academic?.weekCount?' · '+(this.viewDraft.inferredWeekCount?'按课表暂取 ':'共 ')+this.academic?.weekCount+' 周':''))
             .fontSize(14).fontColor(INK).width('100%')
-          if (this.periodTimes()) {
-            Text(this.periodTimes()).fontSize(13).fontColor(SUB).lineHeight(20).width('100%')
+          if (this.academic?.periods.length) {
+            Flex({wrap:FlexWrap.Wrap}) {
+              ForEach(this.academic?.periods ?? [],(p:Period)=>{
+                Text('第'+p.periodNo+'节 '+hm(p.startMinute)+'–'+hm(p.endMinute)).fontSize(13).fontColor(SUB)
+                  .margin({right:16,bottom:6})
+              },(p:Period)=>p.periodNo+'-'+p.startMinute+'-'+p.endMinute)
+            }.width('100%')
           }
-          Text('确认时与本次课程一起保存').fontSize(12).fontColor(SUB).width('100%')
+          Text(this.viewDraft.calendar?'确认后，同学期已补齐的课次也会加入课表':this.academic?'当前学期信息，可补充缺少的节次':'可以先导入，稍后补充').fontSize(12).fontColor(SUB).width('100%')
         }.padding(16).width('100%').backgroundColor(CARD).borderRadius(18)
       }
       if (!this.viewDraft.operations.length && !this.viewDraft.plan && !this.flow.blocked &&
@@ -294,7 +299,7 @@ export struct Preview {
       ForEach(this.flow.items.slice(0,this.allItems || !this.flow.record.manualPlan?this.flow.items.length:3),
         (i:Item)=>{this.card(i,this.viewDraft)},(i:Item)=>this.rowKey(i))
       if (this.flow.record.manualPlan && this.flow.items.length>3) {
-        Button(this.allItems?'收起任务':'查看全部 '+this.flow.items.length+' 项任务').fontSize(14).height(44)
+        Button(this.allItems?'收起任务':'查看全部 '+this.flow.items.length+' 项任务').fontSize(14).height(48)
           .backgroundColor(TINT).fontColor(INK).onClick(()=>{this.allItems=!this.allItems})
       }
       ForEach(this.viewDraft.operations.filter(o=>o.op==='DELETE_OBJECT'||o.op==='UPSERT_COURSE_EXCEPTION'),(o:DraftOperation)=>{
@@ -336,7 +341,7 @@ export struct Preview {
           },(r:DiffRow)=>r.id+'-'+r.startAt+'-'+r.endAt+'-'+r.label)
           if (this.flow.rows.length>4) {
             Button(this.allSlots?'收起时段':'查看全部 '+this.flow.rows.length+' 个时段')
-              .height(46).fontSize(15).fontColor(INK).backgroundColor(Color.Transparent)
+              .height(48).fontSize(15).fontColor(INK).backgroundColor(Color.Transparent)
               .onClick(()=>{this.allSlots=!this.allSlots})
           }
         }.padding({left:16,right:10,top:6,bottom:6}).width('100%').backgroundColor(CARD).borderRadius(18)
@@ -357,11 +362,13 @@ export struct Preview {
   @Builder
   switcher() {
     Row({space:4}) {
-      Button('日程预览').height(36).fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1)
+      Button('日程预览').height(40).fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1)
+        .responseRegion({x:0,y:-4,width:'100%',height:48})
         .fontColor(this.talking?SUB:INK).backgroundColor(this.talking?Color.Transparent:CARD)
         .borderRadius(12).onClick(()=>{this.talking=false})
       Button('与 AI 对话'+(this.viewDraft.conversation?.length?' · '+this.viewDraft.conversation.length:''))
-        .height(36).fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1)
+        .height(40).fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1)
+        .responseRegion({x:0,y:-4,width:'100%',height:48})
         .fontColor(this.talking?INK:SUB).backgroundColor(this.talking?CARD:Color.Transparent)
         .borderRadius(12).onClick(()=>{this.talking=true})
     }.backgroundColor(TINT).borderRadius(15).padding(4).margin({left:20,right:20,bottom:12})
@@ -403,7 +410,7 @@ export struct Preview {
         }
         if (this.flow.blocked && !this.flow.record.supplement &&
           (this.flow.record.images.length || this.flow.record.text.trim())) {
-          Button(this.flow.record.images.length?'保留原图直接导入':'按原文直接导入').height(38)
+          Button(this.flow.record.images.length?'保留原图直接导入':'按原文直接导入').height(48)
             .fontSize(14).fontColor(INK).backgroundColor(TINT).onClick(()=>this.flow.simple())
         }
         if (this.flow.error || this.flow.blocked) {

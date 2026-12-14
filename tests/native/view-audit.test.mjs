@@ -137,3 +137,38 @@ test('highlight ignores JSON field order and equivalent timezone offsets, tracks
   next.plan={operations:[{op:'MOVE_BLOCK',blockId:'move',startAt:'2026-11-30T06:00Z',endAt:'2026-11-30T06:30Z'}]}
   assert.deepEqual(changedTargets(d,next,[block]),['two'])
 })
+
+import {previewCalendar,applyCalendar} from '../../frontend/entry/src/main/ets/domain/Pending.ts'
+test('reused term anchor, correction of unused periods and safe rebinding of the same term only',()=>{
+  const state=emptyState(now,'Asia/Shanghai'),s=state.schedule
+  const current=calendarInput('fall','本学期','2026-11-30','16','20:55-21:40',s.preferences.timezone)
+  s.semesters=[current]
+  for(const id of ['same','unknown','target']){
+    const i=newItem(id,id,'COURSE',s.preferences)
+    i.pendingCourses=[{id:id+'-r',semesterId:id==='unknown'?null:'fall',weekday:2,startPeriod:1,endPeriod:2,
+      weeks:[1,2],teacher:null,parity:null,location:null}]
+    s.items.push(i)
+  }
+  const d=partialDraft(state,[s.items[2]],'one')
+  assert.equal(previewCalendar(state,d).week1Monday,'2026-11-30')
+  assert.equal(previewCalendar(state,d).periods[0].startMinute,1255)
+  const next=calendarInput('fall','本学期','2026-11-30','16','08:00-08:45\n08:55-09:40',s.preferences.timezone)
+  setDraftCalendar(d,next)
+  const result=overlay(state,d,now)
+  assert.deepEqual(result.schedule.courseRules.map(r=>r.itemId).sort(),['same','target'])
+  assert.equal(s.courseRules.length,0)
+  assert.equal(result.schedule.items[1].pendingCourses.length,1)
+  assert.throws(()=>applyCalendar(result,{...d,calendar:current}),/已有课程/)
+})
+
+import {nearestSlot} from '../../frontend/entry/src/main/ets/domain/Views.ts'
+test('short-card hit testing expands into blank space without stealing a neighbouring real hit',()=>{
+  const rows=[{id:'a',left:44,top:200,width:40,height:17},{id:'b',left:44,top:221,width:40,height:17},
+    {id:'c',left:86,top:200,width:40,height:80}]
+  assert.equal(nearestSlot(rows,64,186),'a')
+  assert.equal(nearestSlot(rows,64,220),'b')
+  assert.equal(nearestSlot(rows,64,213),'a')
+  assert.equal(nearestSlot(rows,86,215),'c')
+  assert.equal(nearestSlot(rows,64,180),'')
+  assert.equal(nearestSlot(rows,65,300),'')
+})

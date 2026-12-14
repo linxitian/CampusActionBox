@@ -87,9 +87,10 @@ def _base_calendar(d: Draft, s: Snapshot) -> CalendarHint:
         return d.calendar.model_copy(deep=True)
     pending = s.pendingCalendars or []
     ids = {r.semesterId for i in course_items(d) for r in sessions(d, i) if r.semesterId}
-    selected = next((t for t in pending if t.id in ids), None)
-    if selected:
-        return selected.model_copy(deep=True)
+    if len(ids) == 1:
+        selected = next((t for t in [*pending, *s.semesters] if t.id in ids), None)
+        if selected:
+            return CalendarHint(**selected.model_dump())
     active = term_for(s)
     if active:
         return CalendarHint(**active.model_dump())
@@ -103,6 +104,21 @@ def _base_calendar(d: Draft, s: Snapshot) -> CalendarHint:
         weekCount=None,
         periods=[],
     )
+
+
+def preserves_courses(s: Snapshot, old: Semester, new: Semester | CalendarHint | None) -> bool:
+    if not new or new.timezone != old.timezone or new.week1Monday != old.week1Monday:
+        return False
+    if not new.weekCount or new.weekCount < old.weekCount:
+        return False
+    covered = {
+        n
+        for r in s.courseRules
+        if r.semesterId == old.id
+        for n in range(r.startPeriod, min(99, r.endPeriod) + 1)
+    }
+    # Correcting an unused period is safe. Never retime an existing class in an import.
+    return all(p in new.periods for p in old.periods if p.periodNo in covered)
 
 
 def patch_calendar(d: Draft, s: Snapshot, patch: CalendarPatch | None):
@@ -159,9 +175,7 @@ def patch_calendar(d: Draft, s: Snapshot, patch: CalendarPatch | None):
     existing = next((t for t in s.semesters if t.id == hint.id), None)
     if existing:
         check(
-            hint.week1Monday == existing.week1Monday
-            and hint.weekCount >= existing.weekCount
-            and all(p in hint.periods for p in existing.periods),
+            preserves_courses(s, existing, hint),
             "这会改变已有课程的时间，请在学期设置中核对，或指定新学期的第一周。",
         )
     d.calendar = hint
@@ -176,11 +190,7 @@ def overlay_calendar(s: Snapshot, d: Draft):
     old = next((t for t in s.semesters if t.id == hint.id), None)
     if old:
         check(
-            term
-            and term.timezone == old.timezone
-            and term.week1Monday == old.week1Monday
-            and term.weekCount >= old.weekCount
-            and all(p in term.periods for p in old.periods),
+            preserves_courses(s, old, term),
             "原学期已变化，请重新核对。",
         )
     pending = [t for t in s.pendingCalendars or [] if t.id != hint.id]
@@ -202,6 +212,46 @@ def bindable(r: Session, t: Semester | None) -> bool:
         and max(r.weeks) <= t.weekCount
         and {r.startPeriod, r.endPeriod}.issubset({p.periodNo for p in t.periods})
     )
+
+
+def pending_rule(r: PendingCourse, item: Item, term: Semester) -> CourseRule | None:
+    if not r.weeks and r.parity:
+        r.weeks = weeks(None, r.parity, term.weekCount)
+    if not bindable(r, term):
+        return None
+    return CourseRule(
+        id=r.id,
+        itemId=item.id,
+        semesterId=term.id,
+        weekday=r.weekday,
+        startPeriod=r.startPeriod,
+        endPeriod=r.endPeriod,
+        weeks=r.weeks,
+        teacher=r.teacher,
+        location=r.location,
+        revision=1,
+    )
+
+
+def bind_existing(s: Snapshot, d: Draft) -> None:
+    """The same calendar must create the same busy time in the solver and local preview."""
+    term = as_term(d.calendar)
+    if not term or not course_items(d):
+        return
+    for item in s.items:
+        if item.status not in ("PENDING", "IN_PROGRESS") or not item.pendingCourses:
+            continue
+        kept = []
+        for row in item.pendingCourses:
+            if row.semesterId != term.id:
+                kept.append(row)
+                continue
+            bound = pending_rule(row.model_copy(deep=True), item, term)
+            if bound:
+                s.courseRules.append(bound)
+            else:
+                kept.append(row)
+        item.pendingCourses = kept
 
 
 def as_pending(r: CourseRule) -> PendingCourse:
@@ -274,23 +324,10 @@ def reconcile_courses(d: Draft, s: Snapshot):
                 r.semesterId = term.id
             if r.startPeriod and r.endPeriod:
                 check(r.startPeriod <= r.endPeriod, "结束节次不能早于开始节次。")
-            if term and not r.weeks and r.parity:
-                r.weeks = weeks(None, r.parity, term.weekCount)
-            if not bindable(r, term):
+            rule = pending_rule(r, item, term) if term else None
+            if not rule:
                 rest.append(r)
                 continue
-            rule = CourseRule(
-                id=r.id,
-                itemId=item.id,
-                semesterId=term.id,
-                weekday=r.weekday,
-                startPeriod=r.startPeriod,
-                endPeriod=r.endPeriod,
-                weeks=r.weeks,
-                teacher=r.teacher,
-                location=r.location,
-                revision=1,
-            )
             d.operations.append(
                 UpsertCourseRule(op="UPSERT_COURSE_RULE", value=rule, expectedRevision=None)
             )

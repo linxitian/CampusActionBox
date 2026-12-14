@@ -88,8 +88,14 @@ export interface LastInput {
   hash:string
 }
 
+export interface RetainedStep {
+  stepId:string
+  startAt:string
+}
+
 export interface DraftRecord {
   previewRows?:DiffRow[]
+  retainedSteps?:RetainedStep[]
   referenceText?:string
   pendingInstruction?:string
   manualPlan?:boolean

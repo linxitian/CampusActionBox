@@ -203,14 +203,20 @@ def make_result(p: Problem, slots: Placement, status: str, warning: str = "") ->
                 )
         for b in existing:
             ops.append(RemoveBlock(op="REMOVE_BLOCK", blockId=b.id, expectedRevision=b.revision))
-    gaps = sum(d.budget for d in p.days)
     messages = [warning] if warning else []
     if any(b.status == "BLOCKED" for b in p.reserved):
-        messages.append("锁定时间与其他安排重叠，已保留原位，请手动核对。")
-    explanation = (
-        f"已避开课程、已确定的安排和休息时间。规划期内剩余工作额度 {gaps} 分钟，"
-        f"调整 {len(ops)} 个时段，{len(missing)} 项仍需安排。"
-    )
+        messages.append("锁定时段和其他安排或前置步骤冲突，已保留原位，请手动核对。")
+    actions = []
+    for kind, verb in (("CREATE_BLOCK", "新增"), ("MOVE_BLOCK", "移动"), ("REMOVE_BLOCK", "移除")):
+        count = sum(o.op == kind for o in ops)
+        if count:
+            actions.append(f"{verb} {count} 个时段")
+    explanation = "，".join(actions) + "。" if actions else "已有时段保持不变。"
+    if missing:
+        minutes = sum(r.remainingMinutes for r in missing)
+        explanation += f"还有 {minutes} 分钟待安排。" if minutes else "还有任务需要补充用时。"
+    elif ops:
+        explanation += "已避开课程、已确定的安排和休息时间。"
     if not solved:
         explanation = "本次未得到可以应用的新方案，原计划保持不变。"
     result = PlanResult(

@@ -86,9 +86,13 @@ async def inputs(request: Request) -> tuple[str, Snapshot, str, datetime | None,
 def context(s: Snapshot, reference: datetime | None, images: bool) -> dict:
     tz = zone(s.preferences.timezone)
     base = reference or (None if images else s.now)
+    local = base.astimezone(tz) if base else None
     return {
         "timezone": s.preferences.timezone,
-        "referenceAt": base.astimezone(tz).isoformat() if base else None,
+        "referenceAt": local.isoformat() if local else None,
+        "today": local.date().isoformat() if local else None,
+        "tomorrow": (local.date() + timedelta(days=1)).isoformat() if local else None,
+        "dayOfWeek": local.isoweekday() if local else None,
         "semesters": [t.model_dump(mode="json", exclude={"id", "name"}) for t in s.semesters[:4]],
     }
 

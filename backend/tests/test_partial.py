@@ -314,3 +314,63 @@ def test_reminder_offset_is_not_a_meeting_duration_even_on_relative_screenshot(p
             d, s, {"edits": [dict(index=1, minutes=45, reminderMinutes=15)]}, "开45分钟，开始前15分钟提醒"
         )
         assert values(d, "BLOCK")[0].endAt.minute == 45
+
+
+def test_correct_unused_bell_and_bind_only_other_courses_of_same_term(plan):
+    from campus.dto import Semester, Period
+
+    s = empty(plan)
+    s.semesters = [
+        Semester(
+            id="t",
+            name="本学期",
+            week1Monday=date(2026, 11, 30),
+            weekCount=16,
+            timezone="Asia/Shanghai",
+            periods=[Period(periodNo=1, startMinute=1255, endMinute=1300)],
+        )
+    ]
+
+    def course(title, day):
+        return Finding(
+            kind="COURSE",
+            title=title,
+            evidence=title,
+            weekday=day,
+            startPeriod=1,
+            endPeriod=2,
+            weeks=[1, 2],
+        )
+
+    previous = preview(s, [course("离散数学", 2), course("概率论", 3)])
+    saved = overlay(s, previous)
+    saved.items[1].pendingCourses[0].semesterId = None
+    d = preview(saved, [course("计算机网络", 4)])
+    assert values(d, "ITEM")[0].pendingCourses[0].semesterId == "t"
+    updated = patch(
+        d,
+        saved,
+        {
+            "calendar": {
+                "periods": [
+                    {"periodNo": 1, "start": "08:00", "end": "08:45"},
+                    {"periodNo": 2, "start": "08:55", "end": "09:40"},
+                ]
+            }
+        },
+        "第1节8点，第二节8点55，各45分钟",
+    )
+    assert updated.calendar.week1Monday == date(2026, 11, 30) and updated.calendar.weekCount == 16
+    assert len(saved.courseRules) == 0 and saved.semesters[0].periods[0].startMinute == 1255
+    combined = overlay(saved, updated)
+    assert {r.weekday for r in combined.courseRules} == {2, 4}
+    assert combined.items[1].pendingCourses[0].semesterId is None
+    assert len(initial_request(saved, updated, "test").snapshot.courseRules) == 2
+    next_d = preview(combined, [course("人工智能", 5)])
+    with pytest.raises(Failure, match="INVALID_DOMAIN"):
+        patch(
+            next_d,
+            combined,
+            {"calendar": {"periods": [{"periodNo": 1, "start": "08:05", "end": "08:45"}]}},
+            "把第一节改到八点零五",
+        )

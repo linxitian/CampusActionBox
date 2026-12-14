@@ -2,7 +2,7 @@ import { Model, uuid, action } from '../app/Model'
 import { ImportFlow } from '../app/ImportFlow'
 import { State, emptyState, copy, Action } from '../domain/State'
 import { Block, Step, Item } from '../domain/Contracts'
-import { live, occupied, MINUTE } from '../domain/Time'
+import { ms, live, occupied, MINUTE } from '../domain/Time'
 import { QuickValues, initialQuick, quickSave, deleteSlot, locateBlock, availableAssignments } from '../domain/CalendarActions'
 import { localInput, duration, parseTime, parts } from '../domain/Views'
 import { TEXT, INK, TINT, SUB, DANGER, MainButton, EntryField, CircleAction, IconButton, MenuLine } from './Kit'
@@ -46,7 +46,9 @@ export struct Quick {
   aboutToAppear():void {
     this.base=this.vm.schedule.revision
     try {
-      this.form=initialQuick(this.vm.data,this.vm.quickSlot,this.vm.quickStart,this.vm.quickEnd)
+      const current=this.block
+      this.form=initialQuick(this.vm.data,this.vm.quickSlot,current?ms(current.startAt):this.vm.quickStart,
+        current?ms(current.endAt):this.vm.quickEnd)
     } catch (e) {this.error=(e as Error).message}
   }
 
@@ -138,13 +140,15 @@ export struct Quick {
       Scroll() {
         Column({space:14}) {
           if (!this.block && this.assignments.length) {
-            Select(this.choices()).value(this.item?.title ?? '新增安排或选择已有待办')
+            Select(this.choices())
+              .accessibilityText('安排内容，'+(this.item?.title ?? '新增安排或选择已有待办')).value(this.item?.title ?? '新增安排或选择已有待办')
               .width('100%').height(48).onSelect((i:number)=>this.update((f:QuickValues)=>{
                 f.assign=this.assignments[i-1]?.id ?? ''
                 f.step=''
               }))
             if (this.steps.length) {
               Select(this.steps.map((x:Step):SelectOption=>{return {value:x.title}}))
+                .accessibilityText('安排步骤，'+(this.steps.find(x=>x.id===this.form.step)?.title ?? '未选择')).height(48)
                 .value(this.steps.find(x=>x.id===this.form.step)?.title ?? '选择要安排的步骤').width('100%')
                 .onSelect((i:number)=>this.update((f:QuickValues)=>{f.step=this.steps[i].id}))
             }
@@ -168,12 +172,13 @@ export struct Quick {
           if (this.item && !this.course && this.item.kind!=='FIXED') {
             Row() {
               Text('锁定这个时段').fontSize(16).fontColor(TEXT).layoutWeight(1)
-              Toggle({type:ToggleType.Switch,isOn:this.form.lock})
+              Toggle({type:ToggleType.Switch,isOn:this.form.lock}).width(36).height(20)
+                .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('锁定这个时段')
                 .onChange((v:boolean)=>this.update((f:QuickValues)=>{f.lock=v}))
-            }.width('100%')
+            }.width('100%').constraintSize({minHeight:48})
           }
           if (!this.course && !this.form.assign) {
-            Text(this.more?'收起更多信息':'提醒、截止与备注').fontSize(15).fontColor(INK).width('100%').height(40)
+            Text(this.more?'收起更多信息':'提醒、截止与备注').fontSize(15).fontColor(INK).width('100%').constraintSize({minHeight:48})
               .onClick(()=>{this.more=!this.more})
             if(this.more) {
               EntryField({label:'提醒提前分钟（-1 关闭）',hint:'跟随设置',value:this.form.lead,

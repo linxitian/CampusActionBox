@@ -93,6 +93,7 @@ export struct Editor {
       if (this.terms.length) {
         Text('学期').fontColor(SUB).fontSize(13).width('100%')
         Select(this.terms.map((s:Semester):SelectOption=>{return {value:s.name}}))
+          .accessibilityText('所属学期，'+(this.term?.name ?? '未选择'))
           .width('100%').height(48).value(this.term?.name ?? '选择学期')
           .onSelect((i:number)=>this.set('term',this.terms[i].id))
       } else {
@@ -113,7 +114,7 @@ export struct Editor {
       this.input('教学周','weeks',this.f.weeks,'例如 1-8,10,12')
       Row({space:8}) {
         ForEach(['每周','单周','双周'],(v:string,j:number)=>{
-          Button(v).fontColor(INK).fontSize(14).height(42).layoutWeight(1).backgroundColor(TINT).onClick(()=>{
+          Button(v).fontColor(INK).fontSize(14).height(48).layoutWeight(1).backgroundColor(TINT).onClick(()=>{
             if (!this.term) {this.error='请先选择学期';return}
             const weeks:number[]=[]
             for(let n=1;n<=this.term.weekCount;n++) {
@@ -140,8 +141,8 @@ export struct Editor {
         if (this.courses.length) {
           Row() {
             Text('关联课程').fontColor(TEXT).fontSize(15)
-            Blank()
-            Select(this.courseOptions()).value(this.courses.find(i=>i.id===this.f.course)?.title || '未关联')
+            Select(this.courseOptions()).layoutWeight(1).margin({left:12})
+              .accessibilityText('关联课程，'+(this.courses.find(i=>i.id===this.f.course)?.title || '未关联')).height(48).value(this.courses.find(i=>i.id===this.f.course)?.title || '未关联')
             .onSelect((i:number)=>this.set('course',this.courses[i-1]?.id ?? ''))
           }.width('100%')
         }
@@ -149,28 +150,29 @@ export struct Editor {
       Row() {
         Text('允许分段完成').fontColor(TEXT).fontSize(15)
         Blank()
-        Toggle({type:ToggleType.Switch,isOn:this.f.split}).selectedColor(BLUE).onChange((v:boolean)=>{
+        Toggle({type:ToggleType.Switch,isOn:this.f.split}).width(36).height(20)
+          .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('允许分段完成').selectedColor(BLUE).onChange((v:boolean)=>{
           const next=setField(this.f,'title',this.f.title)
           next.split=v
           this.f=next
         })
-      }.width('100%')
+      }.width('100%').constraintSize({minHeight:48})
       if (this.f.stepId && this.steps.length) {
         Text('先完成以下步骤').fontColor(SUB).fontSize(14).width('100%')
         ForEach(this.steps,(step:Step)=>{
           Row() {
-            Checkbox().select(this.f.predecessors.includes(step.id)).onChange((selected:boolean)=>{
+            Checkbox().width(24).height(24).responseRegion({x:-12,y:-12,width:48,height:48}).accessibilityText('先完成'+step.title).select(this.f.predecessors.includes(step.id)).onChange((selected:boolean)=>{
               const next=setField(this.f,'title',this.f.title)
               next.predecessors=this.f.predecessors.filter(id=>id!==step.id)
               if (selected) next.predecessors.push(step.id)
               this.f=next
             })
-            Text(step.title).fontColor(TEXT).fontSize(15).layoutWeight(1)
-          }.width('100%')
+            Text(step.title).fontColor(TEXT).fontSize(15).layoutWeight(1).margin({left:12})
+          }.width('100%').constraintSize({minHeight:48})
         },(s:Step)=>s.id)
       }
       Text(this.extra?'收起执行条件':'设置执行条件').fontSize(15).fontColor(INK).width('100%')
-        .onClick(()=>{this.extra=!this.extra})
+        .constraintSize({minHeight:48}).onClick(()=>{this.extra=!this.extra})
       if (this.extra) {
         this.input('最早可开始（可选）','earliest',this.f.earliest,'年-月-日 时:分')
         Row({space:8}) {

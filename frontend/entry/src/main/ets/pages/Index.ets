@@ -20,7 +20,7 @@ import { Timetable } from '../ui/Timetable'
 import { Profile } from '../ui/Profile'
 import { Tasks } from '../ui/Tasks'
 import { Today } from '../ui/Today'
-import { BG, CARD, TEXT, SUB, BLUE, LINE, Glyph, MainButton } from '../ui/Kit'
+import { BG, CARD, TEXT, SUB, BLUE, INK, LINE, Glyph, MainButton } from '../ui/Kit'
 
 @Entry
 @ComponentV2
@@ -79,9 +79,9 @@ struct Index {
     Column({space:4}) {
       Glyph({icon:icon,px:23,tint:this.vm.tab===index?BLUE:SUB})
       Text(label).fontSize(12).fontWeight(this.vm.tab===index?FontWeight.Bold:FontWeight.Medium)
-        .fontColor(this.vm.tab===index?BLUE:SUB)
-    }.height(60).layoutWeight(1).justifyContent(FlexAlign.Center)
-      .accessibilityGroup(true).accessibilityText(label).onClick(()=>this.vm.select(index))
+        .fontColor(this.vm.tab===index?INK:SUB)
+    }.constraintSize({minHeight:60}).padding({top:6,bottom:6}).layoutWeight(1).justifyContent(FlexAlign.Center)
+      .accessibilityGroup(true).accessibilityText(label+(this.vm.tab===index?'，已选择':'')).onClick(()=>this.vm.select(index))
   }
 
   build() {
@@ -126,11 +126,12 @@ struct Index {
               })
           }
           if (this.vm.undoId) {
-            Button('撤销').backgroundColor(Color.Transparent).fontColor('#90CAFF').height(48)
+            Button('撤销').backgroundColor(Color.Transparent).fontColor($r('app.color.toast_action')).height(48)
               .onClick(()=>this.vm.undo(this.vm.undoId))
           }
         }.width('90%').constraintSize({minHeight:52}).padding({left:18,right:12,top:4,bottom:4})
-          .borderRadius(18).backgroundColor('#FA232530').margin({bottom:this.vm.tab===0 && !this.vm.path.size()?156:78})
+          .borderRadius(18).backgroundColor($r('app.color.toast_bg')).border({width:0.8,color:$r('app.color.toast_stroke')})
+          .shadow({radius:14,offsetY:4,color:'#1F000000'}).margin({bottom:this.vm.tab===0 && !this.vm.path.size()?156:78})
           .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({y:14})).animation({duration:this.vm.motion(200)}))
       }
     }.width('100%').height('100%').backgroundColor(BG)

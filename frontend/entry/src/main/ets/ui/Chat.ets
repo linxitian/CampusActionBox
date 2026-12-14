@@ -15,7 +15,7 @@ export struct Chat {
   pair(value:ChatTurn) {
     Row() {
       Blank()
-      Text(value.user).constraintSize({maxWidth:'86%'}).fontSize(15).lineHeight(22).fontColor(Color.White)
+      Text(value.user).constraintSize({maxWidth:'86%',minHeight:48}).fontSize(15).lineHeight(22).fontColor(Color.White)
         .padding({left:14,right:14,top:10,bottom:10}).backgroundColor(FILL)
         .borderRadius({topLeft:18,topRight:18,bottomLeft:18,bottomRight:5})
         .copyOption(CopyOptions.LocalDevice).onClick(()=>this.repeat(value.user))
@@ -33,7 +33,7 @@ export struct Chat {
       Row() {
         Text('记住最近 12 轮 · 点自己的消息可再编辑').fontColor(SUB).fontSize(12).layoutWeight(1)
         if(this.turns.length) {
-          Button('清空对话').height(38).fontColor(INK).fontSize(13).backgroundColor(Color.Transparent)
+          Button('清空对话').height(48).fontColor(INK).fontSize(13).backgroundColor(Color.Transparent)
             .enabled(!this.waiting).onClick(()=>this.clear())
         }
       }.width('100%')

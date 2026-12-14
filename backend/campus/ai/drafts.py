@@ -51,6 +51,7 @@ from .academic import (
     as_term,
     bindable,
     overlay_calendar,
+    bind_existing,
     patch_calendar,
     reconcile_courses,
     sessions,
@@ -679,6 +680,7 @@ def overlay(s: Snapshot, d: Draft) -> Snapshot:
         ):
             check(b.mobility == "MOVABLE" and b.startAt >= s.now, "请先处理父任务已开始或锁定的时段。")
             b.status = "INVALIDATED"
+    bind_existing(result, d)
     result.blocks = [b for b in result.blocks if b.source != "COURSE"]
     rules = {r.id for r in result.courseRules}
     changed = {

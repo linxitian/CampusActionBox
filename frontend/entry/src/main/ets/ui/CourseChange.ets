@@ -57,6 +57,7 @@ export struct CourseChange {
             EntryField({picker:'date',label:'原上课日期',value:this.form.original,hint:'年-月-日',
               change:(s:string)=>this.update((v:ChangeForm)=>{v.original=s.trim()})})
             Select(this.options.map((r:CourseRule):SelectOption=>{return {value:this.describe(r)}}))
+              .accessibilityText('调整课次，'+this.current())
               .value(this.current()).width('100%').height(48).enabled(!!this.options.length).accessibilityText('选择上课节次')
               .onSelect((i:number)=>this.update((v:ChangeForm)=>{v.rule=this.options[i].id}))
             Row({space:10}) {

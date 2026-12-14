@@ -133,3 +133,41 @@ test('audit card describes changed steps, dependencies, courses, repeats and sho
   assert.ok(single.multiple && single.lines.every(r=>r.itemId==='b') && !single.notes.length)
   assert.ok(lastAdjustment([record],s,'b').lines.every(l=>l.timing))
 })
+
+import {inbox} from '../../frontend/entry/src/main/ets/domain/Inbox.ts'
+test('inbox reconciles live deficits after manual placement and omits stale alerts after undo',()=>{
+  const state=emptyState(now),s=state.schedule
+  const i=task(s,'todo')
+  state.lastPlan={requestId:'last',baseRevision:2,operations:[],unscheduled:[{itemId:i.id,stepId:null,reason:'NO_WINDOW',remainingMinutes:60}]}
+  const notices=()=>inbox(state,[],[],now).filter(r=>r.dest==='plan')
+  assert.match(notices()[0].detail,/60 分钟/)
+  s.blocks.push(newBlock('slot',i,now+90*MINUTE,now+120*MINUTE))
+  assert.match(notices()[0].detail,/30 分钟/)
+  s.blocks[0].endAt=iso(now+150*MINUTE)
+  assert.equal(notices().length,0)
+})
+
+import {moveSlot} from '../../frontend/entry/src/main/ets/domain/CalendarActions.ts'
+import {layout} from '../../frontend/entry/src/main/ets/domain/Views.ts'
+test('edge dragging retains the block id and updates geometry, details and undo on the same date',async()=>{
+  const repo=await start(new DB(),repairAfterCommand)
+  await repo.command(action('setup'),state=>{
+    const s=state.schedule
+    const i=newItem('talk','研讨会','FIXED',s.preferences)
+    s.items.push(i)
+    s.blocks.push(newBlock('b1',i,now+150*MINUTE,now+210*MINUTE))
+  })
+  const current=()=>layout(repo.state.schedule,'2026-11-30',0,false)[0]
+  const before=current()
+  const moved={...action('resize',1,'MOVE'),target:'b1'}
+  await repo.command(moved,(state,a)=>moveSlot(state,a,'b1',now+150*MINUTE,now+150*MINUTE,now+240*MINUTE,'copy'))
+  const after=current()
+  assert.equal(before.id,after.id)
+  assert.equal(before.start,after.start)
+  assert.equal(after.end-before.end,30)
+  assert.match(blockInfo(repo.state.schedule,after.block),/10:30.*12:00/)
+  assert.match(lastAdjustment(await repo.changes(),repo.state.schedule).lines[0].label,/10:30–11:30 → 10:30–12:00/)
+  await repo.undo(action('revert',2,'UNDO'),'resize')
+  assert.equal(current().id,before.id)
+  assert.equal(current().end,before.end)
+})

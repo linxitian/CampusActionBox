@@ -106,9 +106,12 @@ export struct History {
           Search({value:this.q,placeholder:'搜索名称或日期，如 12-15'}).height(48).fontColor(TEXT).backgroundColor(CARD)
           .onChange((v:string)=>{this.q=v})
           Row({space:8}) {
-            Text('显示步骤').fontSize(14).fontColor(TEXT)
-            Toggle({type:ToggleType.Switch,isOn:this.showSteps}).onChange((v:boolean)=>{this.showSteps=v})
-            Button(this.day?md(this.day)+' ×':'按日期').height(36).fontSize(13)
+            Text('显示步骤').fontSize(14).fontColor(TEXT).layoutWeight(1)
+            Toggle({type:ToggleType.Switch,isOn:this.showSteps}).width(36).height(20)
+              .responseRegion({x:-6,y:-14,width:48,height:48}).accessibilityText('显示已完成的步骤').onChange((v:boolean)=>{this.showSteps=v})
+          }.width('100%').constraintSize({minHeight:48}).padding({left:12,right:12})
+          Row({space:10}) {
+            Button(this.day?md(this.day)+' ×':'按日期').height(48).fontSize(13)
               .fontColor(this.day?INK:TEXT).backgroundColor(this.day?TINT:CARD)
               .onClick(()=>{
                 if (this.day) {this.day='';return}
@@ -119,8 +122,8 @@ export struct History {
                   }
                 })
               })
-            Blank()
-            Select(this.options()).value(this.vm.item(this.course)?.title||'所有课程')
+            Select(this.options()).layoutWeight(1)
+              .accessibilityText('筛选课程，'+(this.vm.item(this.course)?.title || '所有课程')).height(48).value(this.vm.item(this.course)?.title||'所有课程')
             .onSelect((n:number)=>{this.course=this.vm.schedule.items.filter(i=>i.kind==='COURSE')[n-1]?.id ?? ''})
           }.width('100%')
           if (this.recorded>0) {
@@ -139,7 +142,7 @@ export struct History {
                     Text(this.label(e)).fontColor(TEXT).fontSize(16)
                     Text(hm(minuteOf(e.completedAt,this.vm.zone))+(e.actualMinutes?'  ·  实际用时 '+duration(e.actualMinutes):''))
                       .fontSize(13).fontColor(SUB)
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>this.vm.go('detail',e.itemId))
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1).constraintSize({minHeight:48}).onClick(()=>this.vm.go('detail',e.itemId))
                   IconButton({icon:$r('app.media.ic_edit'),label:'管理完成记录',tint:INK,px:17,press:()=>this.editRecord(e)})
                   IconButton({icon:$r('app.media.ic_undo'),label:'恢复',tint:INK,px:18,press:()=>this.vm.restore(e.itemId,e.stepId ?? '')})
                 }.width('100%').padding({left:14,right:6,bottom:8})
@@ -151,19 +154,19 @@ export struct History {
                     if(this.problem){ Text(this.problem).fontSize(13).fontColor(DANGER) }
                     Row() {
                       if (!e.stepId) {
-                        Button('删除记录').height(44).fontSize(14).fontColor(DANGER).backgroundColor(Color.Transparent)
+                        Button('删除记录').height(48).fontSize(14).fontColor(DANGER).backgroundColor(Color.Transparent)
                           .onClick(()=>this.forget(e))
                       }
                       Blank()
-                      Button('保存用时').height(44).fontSize(14).fontColor(INK).backgroundColor(TINT).onClick(()=>this.saveMinutes(e))
+                      Button('保存用时').height(48).fontSize(14).fontColor(INK).backgroundColor(TINT).onClick(()=>this.saveMinutes(e))
                     }.width('100%')
                   }.padding({left:14,right:14,bottom:14}).width('100%').enabled(!this.busy)
                 }
               },(e:Completion)=>e.id+'-'+e.actualMinutes)
             }.borderRadius(18).backgroundColor(CARD).width('100%')
-          },(d:string)=>d)
+          },(d:string)=>d+'-'+this.visible.filter(v=>dateKey(v.completedAt,this.vm.zone)===d).map(v=>v.id+'-'+v.actualMinutes).join('/'))
           if(this.visibleCount<this.events.length) {
-            Button('显示更多记录').fontColor(INK).backgroundColor(TINT).height(44)
+            Button('显示更多记录').fontColor(INK).backgroundColor(TINT).height(48)
               .onClick(()=>{this.visibleCount+=30})
           }
           MenuLine({title:'规划与变更记录',icon:$r('app.media.ic_layers'),press:()=>this.vm.go('changes')})
@@ -217,7 +220,7 @@ export struct Plan {
             Row({space:10}) {
               Text(i.title).fontSize(15).fontColor(TEXT).maxLines(2).layoutWeight(1)
               if(i.estimatedMinutes) {Text(duration(i.estimatedMinutes)).fontSize(13).fontColor(SUB)}
-              Checkbox().accessibilityText('将'+i.title+'纳入本次规划').select(this.included.includes(i.id)).onChange((v:boolean)=>{
+              Checkbox().width(24).height(24).responseRegion({x:-12,y:-12,width:48,height:48}).accessibilityText('将'+i.title+'纳入本次规划').select(this.included.includes(i.id)).onChange((v:boolean)=>{
                 if(v!==this.included.includes(i.id))this.toggle(i.id)
               })
             }.width('100%').constraintSize({minHeight:48})

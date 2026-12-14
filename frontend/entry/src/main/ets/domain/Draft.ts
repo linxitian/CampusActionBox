@@ -6,7 +6,7 @@ import { snapshot, copy } from './State'
 import type { DraftRecord, State, Action } from './State'
 import { equal } from './Changes'
 import { remember, threadKey } from './Dialogue'
-import { applyCalendar } from './Pending'
+import { applyCalendar, bindSemester, toSemester } from './Pending'
 import { cancel, removeStep } from './Lifecycle'
 import { requireRule, assertDomain, pruneCourseExceptions } from './Rules'
 import { applyPlan, validatePlan } from './Planner'
@@ -195,6 +195,8 @@ export function overlay(state:State,draft:Draft,now:number):State {
   const changed=new Set(draft.operations.filter(o=>o.op==='UPSERT_COURSE_RULE' && o.expectedRevision!==null)
     .map(o=>(o as UpsertCourseRule).value.id))
   if(changed.size)pruneCourseExceptions(s,changed)
+  const term=toSemester(draft.calendar)
+  if(term && draftItems(draft).some(i=>i.kind==='COURSE'))bindSemester(s,term,false)
   assertDomain(s)
   return result
 }

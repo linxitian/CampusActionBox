@@ -25,7 +25,7 @@ async def compute(request: Request, payload: PlanRequest, *, automatic: bool = F
         plan = await run_in_threadpool(solve_problem, problem)
     if automatic:
         plan.replanMode = "ASSISTED" if guidance else "RULES"
-        label = f"AI 参考{guidance}建议了安排顺序。" if guidance else "已按排程规则核对。"
+        label = f"AI 参考{guidance}建议了安排顺序。" if guidance else "已按课表和作息核对。"
         plan.explanation = label + plan.explanation
     return plan
 

@@ -2,6 +2,7 @@ import type { State, Change, DraftRecord } from './State'
 import { live, ms, DAY, calendar, hm, minuteOf } from './Time'
 import { parseDelta } from './Changes'
 import { pendingItems, guidanceFor } from './Pending'
+import { pendingWork } from './PlanView'
 import { reasonText } from './Views'
 
 export interface Notice {
@@ -70,12 +71,15 @@ export function inbox(state:State,drafts:DraftRecord[],changes:Change[],now:numb
         d.draft?.ambiguities.find(q=>q.blocking)?.message ?? '原始输入已保留，点此重试',d.updatedAt,true,'draft',d.id)
   }
   const last=state.lastPlan
-  const run=changes.find(c=>['REPLAN','IMPORT','MANUAL_PLAN'].includes(c.type))
-  if (last && !run?.undoneBy) {
+  if (last?.unscheduled.length) {
+    const run=changes.find(c=>!c.undoneBy && c.revision===last.baseRevision+1)
+    const pending=pendingWork(state,now)
     for(const u of last.unscheduled) {
       const i=items.get(u.itemId)
-      if(!i || !live(i.status) || u.stepId && !state.schedule.steps.some(s=>s.id===u.stepId && live(s.status)))continue
-      put('plan:'+last.requestId+':'+(u.stepId ?? i.id),i.title,reasonText(u.reason)+' · '+u.remainingMinutes+' 分钟待排',
+      const current=pending.find(r=>r.itemId===u.itemId && r.stepId===u.stepId)
+      if(!i || !current || current.reason==='LOCK_CONFLICT' || current.reason==='PAUSED')continue
+      const text=current.remainingMinutes?' · '+current.remainingMinutes+' 分钟待排':''
+      put('plan:'+last.requestId+':'+(u.stepId ?? i.id),i.title,reasonText(current.reason)+text,
           run?.at ?? ms(state.schedule.now),true,'plan',i.id)
     }
   }
