@@ -1,54 +1,74 @@
-# 校园行动箱 CampusActionBox
+# CampusActionBox
 
-面向大学生的 HarmonyOS 原生应用。把通知文字、截图和课程表整理成可编辑的安排，结合学期、作息和任务依赖安排时间。今日、任务、课表和我的共用本机加密数据库。应用首次启动为空，测试数据只在独立 QA 包或测试库中创建。
+English | [简体中文](README.zh-CN.md)
 
-## 先体验
+A native HarmonyOS (ArkTS/ArkUI) AI schedule organizer and task planner built for university students. It turns notice text, screenshots, and course timetables into editable plans and schedules work around semesters, personal routines, and step dependencies. **Today**, **Tasks**, **Timetable**, and **Me** share an encrypted on-device relational database. First launch starts completely empty—synthetic test data is only ever created inside isolated QA bundles or test databases.
 
-1. 在 DevEco Studio 打开 `frontend/`。本机使用既有 SDK API 26 和 Mate 90 Pro 模拟器。主包名为 `com.linxitian.campusactionbox`。
-2. 首次使用可以选择学习时长与休息间隔，也可以跳过。课表缺少学期或节次时可先保存，之后在「信息待定」补充，或进入「我的 → 设置与个人偏好 → 学期与节次」。
-3. 在「今日 → AI 导入」粘贴通知或选图。旧截图可补充发布时间。试用文字可填「明天 15:00 到 16:00 在明德楼 A302 开班会，周五 17:00 前交计算机网络实验报告。」相对日期按设备当地时间解析。
-4. 核对预览，试试「把第二步拆成两步」「刚才后一步再加十分钟」。点「暂存」后从「今日 → AI 导入 → 暂存的草稿」继续。草稿在输入区下方。同名时可用日期、地点和对话轮数区分。只有确认后才写入日程。
-5. 只有一句话或一张图时也可直接导入。没有时间的事项可在「信息待定」补全、忽略或恢复。只知道起点时，课表显示开始标记。要为无截止任务安排时间，可在预览点「自动规划步骤」，或在「时间规划」选中要参与的任务。
-6. 在任务详情打开「计划安排」只规划这一项，输入「明天上午休息」可让 AI 调整剩余步骤。全局调整从「我的 → 时间规划」进入。日常作息页会区分单日规则和长期规则，需要采用并保存后生效。
-7. 点击课表空白处快捷添加。长按时段拖动，拖动上下边缘修改时长。重叠较多时可点开分组。点空心圆完成，撤销或在完成记录恢复。完成记录支持自行填报实际用时。
+## Highlights
 
-## 本机启动
+- **Multimodal AI Import & Draft Preview**: Paste announcements or import up to 5 screenshots (including course timetables and historical notices with explicit publication dates). Review and refine proposals over multi-turn dialogue (e.g., splitting/merging steps, adjusting durations, overriding daily cutoffs on explicit command) before anything is committed.
+- **Untimed Inbox ("信息待定")**: Save raw notes, images, or partial notices without forcing fake times. Batch-select items to complete with AI, ignore/restore prompts, or delete atomically.
+- **Deterministic CP-SAT + Offline Planning**: Lexicographic OR-Tools CP-SAT solver on the backend paired with a symmetric on-device planner and validator in TypeScript. Respects courses, fixed events, protected windows, daily caps, step DAG dependencies, in-place extension, and zero-gap block coalescing.
+- **Interactive Timetable & Full Undo**: Tap blank slots to quick-add, long-press to drag or resize blocks, resolve overlapping groups, mark completions with custom actual minutes, and undo mutations atomically.
+- **Privacy-First Architecture**: Local encrypted RDB is the single source of truth. The FastAPI backend is stateless; automatic background replanning strips titles, descriptions, locations, and teachers before requesting optional LLM ordering guidance.
 
-命令均从项目根目录执行。现有开发环境已就绪时跳过依赖准备。脚本沿用当前工具链，无需更改系统 SDK、创建新模拟器或安装全局 Python 包。
+## Try It Locally
 
-- 将 `STUDIO` 设置为已安装 DevEco Studio 的 `Contents` 目录，或使用已有 `DEVECO_SDK_HOME`、`JAVA_HOME` 和工具 PATH。优先沿用本机设置的 `HVIGOR_USER_HOME`、uv 缓存和临时目录。
-- 首次在其他检出目录准备环境时，使用已有的 Python 3.12 执行 `uv sync --project backend --locked --python 3.12 --no-python-downloads`。在 `frontend/` 执行 `ohpm install`。本机测试使用 Studio 自带 Node 24。
-- 已有 `backend/.env` 时保留该文件。新环境按 `backend/.env.example` 在本机配置兼容接口的模型根地址、密钥、两个模型名和独立的客户端访问令牌。模型地址应包含供应商要求的路径前缀。访问令牌与供应商密钥须不同。不要上传配置文件。未配置模型时，离线业务仍可用。
+1. Open `frontend/` in DevEco Studio (verified on HarmonyOS SDK API 26 with the Mate 90 Pro emulator; main bundle ID: `com.linxitian.campusactionbox`).
+2. During first-run onboarding, pick your daily limit, preferred focus length, and break interval—or skip straight in. Missing semester dates or period times can be filled in later via **Untimed** or **Me → Settings & Preferences → Semester & Periods**.
+3. Open **Today → AI Import** and paste text or select screenshots. For example: *"Class meeting tomorrow 15:00–16:00 at Mingde Building A302; Computer Networks lab report due Friday 17:00."* Relative dates resolve in the device's local timezone.
+4. Review the preview, try conversational edits like splitting a step or extending pending work past 21:00, or stage the draft to continue later under **Staged Drafts**. Formal data only updates when you confirm.
+5. Even a single sentence or image can be imported directly. Untimed items can be selected in batch to supplement with AI, ignore, restore, or delete.
+6. Use **Plan Schedule** inside a task detail view to plan a single task, or **Me → Time Planning** for a global schedule pass. Routine settings separate one-off date rules from repeating weekly rules.
+7. Tap blank grid areas in **Timetable** to quick-add, long-press cards to move or resize them, tap hollow circles to complete, and revert or log actual minutes from completion history.
 
-第一个终端启动服务，默认仅监听宿主机回环地址。
+## Local Development Setup
+
+Run all commands from the repository root. Scripts reuse your existing DevEco Studio toolchain, SDK, emulator, and Python 3.12 environment.
+
+- Set `STUDIO` to your DevEco Studio `Contents` path (or rely on existing `DEVECO_SDK_HOME`, `JAVA_HOME`, and `PATH`).
+- On a fresh checkout, prepare dependencies with:
+  ```sh
+  uv sync --project backend --locked --python 3.12 --no-python-downloads
+  (cd frontend && ohpm install)
+  ```
+- Configure `backend/.env` from [`backend/.env.example`](backend/.env.example) with your OpenAI-compatible API base URL, API key, text/vision model names, and a separate client access token. Never commit `.env` or client token files. Core offline workflows continue to work even without an LLM configured.
+
+Start the stateless backend server in Terminal 1 (binds to host loopback by default):
 
 ```sh
 tools/dev.sh server
 ```
 
-另一个终端确认已有设备在线，再用实际目标替换参数。运行 install 会增量构建、核验 HAP、覆盖安装对应调试包、配置 HDC 回环转发，写入应用私有目录并重启对应应用。只在信任的本地模拟器上执行。
+In Terminal 2, verify your emulator target and build/install the debug HAP with HDC reverse port forwarding:
 
 ```sh
 hdc list targets -v
 tools/dev.sh install 127.0.0.1:5555
 ```
 
-- `tools/dev.sh build` 仅构建和检查调试包。默认产物在 `frontend/entry/build/default/outputs/default/entry-default-unsigned.hap`。模拟器已验证可装未签名调试包，真机和发布需另行签名。
-- 重启模拟器后，若转发已断开，执行 `tools/dev.sh connect 127.0.0.1:5555`。通过 `CAB_PORT` 可统一改用其他本地端口。服务健康检查为 `http://127.0.0.1:18733/api/v1/health`。
-- `CAB_PRODUCT=qa tools/dev.sh install 127.0.0.1:5555` 安装独立包 `com.linxitian.campusactionbox.qa`。已有 `com.linxitian.campusactionbox.checks` 的设备可用 `CAB_PRODUCT=checks` 更新对应副本。不同包的日程和草稿相互隔离，继续已有工作时请使用原来的包。
-- App 内可在「设置与个人偏好 → AI 服务」填写自有服务的 HTTPS 地址，末尾包含 `/api/v1`，以及客户端令牌。网络服务不会替代本机数据库。
-- 数据与隐私支持清理原图、查看完成记录和本机备份。JSON 文件是明文，恢复会在确认后替换本机数据。请妥善保管。
+- `tools/dev.sh build`: Builds and verifies the debug HAP (`frontend/entry/build/default/outputs/default/entry-default-unsigned.hap`). Signed builds are required for real devices and release distribution.
+- `tools/dev.sh connect 127.0.0.1:5555`: Re-establishes HDC port forwarding after an emulator restart (`CAB_PORT` overrides the default local port `18733`). Health check: `http://127.0.0.1:18733/api/v1/health`.
+- `CAB_PRODUCT=qa tools/dev.sh install 127.0.0.1:5555`: Installs an isolated QA bundle (`com.linxitian.campusactionbox.qa`) without touching your main bundle's database.
+- Self-hosted HTTPS backends can be configured inside the app under **Settings & Preferences → AI Service** (endpoint ending in `/api/v1` + client token). Local backups export plaintext JSON and require confirmation before restoring.
 
-## 验证与开发
+## Verification & Contract Sync
 
 ```sh
 tools/dev.sh verify
 backend/.venv/bin/python -B tests/deployment_smoke.py
 ```
 
-`verify` 覆盖契约、pytest、Hypothesis、Node SQLite 和 SDK TypeScript 严格检查。原生编译、模拟器及模型是独立验证项。运行 `backend/.venv/bin/python -B tests/live_ai.py` 会对当前服务发起真实模型调用并可能产生费用，仅用合成样本。图片样本默认使用 macOS 字体，可指定 `CAB_TEST_FONT`。额外执行 `backend/.venv/bin/python -B tests/live_ai.py relative dialogue partial replan` 可实测单日偏好、问候零事项、分步规划、多轮编辑、提醒和时长分离以及模型辅助重排。可用 `CAB_PORT` 指定同机测试端口。
+`tools/dev.sh verify` runs schema/contract checks, pytest + Hypothesis suites, bidirectional Python/TypeScript solver interop tests, native Node SQLite tests, and strict HarmonyOS SDK TypeScript checks.
 
-修改协议或 SQL 后执行以下命令，同步两端 DTO、应用校验目录和原始迁移资源。迁移按编号追加。
+For live LLM integration tests (makes real model calls using synthetic fixtures):
+
+```sh
+backend/.venv/bin/python -B tests/live_ai.py
+backend/.venv/bin/python -B tests/live_ai.py relative dialogue partial replan
+```
+
+Whenever shared contracts or SQL migrations change, regenerate schemas and sync across backend and frontend:
 
 ```sh
 backend/.venv/bin/python -B contracts/generate_schemas.py
@@ -56,12 +76,32 @@ backend/.venv/bin/python -B tools/sync_contracts.py
 tools/dev.sh verify
 ```
 
-| 入口 | 内容 |
-|---|---|
-| [开发记录](docs/DEVELOPMENT_LOG.md) · [验收记录](docs/ACCEPTANCE.md) | 每阶段结果、截图、真实验证范围和限制 |
-| [实施顺序](docs/DEVELOPMENT.md) · [需求](docs/PRD.md) · [交互规范](docs/UI_DESIGN.md) | 产品行为与页面布局，设计参考在 `design/` |
-| [架构](docs/ARCHITECTURE.md) · [数据库](docs/DATABASE.md) · [算法](docs/ALGORITHMS.md) | 数据模型、命令、排程、提醒与恢复 |
-| [接口说明](docs/API.md) · [OpenAPI](contracts/openapi.json) · [业务规则](contracts/business-rules.md) | 共享输入输出与硬约束 |
-| [测试计划](docs/TEST_PLAN.md) · [部署](deploy/README.md) | 验收项目、容器文件和远程配置 |
+## Documentation
 
-后端是无状态 FastAPI 计算服务。自动重排请求移除事项标题、描述、地点和教师等内容。用户主动发起识别或调整会发送本次输入和所需日程，实际处理范围请见 [接口说明](docs/API.md)。系统通知、桌面卡片和后台能力受设备和应用授权约束。
+| Entry | Contents |
+|---|---|
+| [Development Log](docs/DEVELOPMENT_LOG.md) · [Acceptance](docs/ACCEPTANCE.md) | Milestone logs, verification scope, and limitations |
+| [Development Order](docs/DEVELOPMENT.md) · [PRD](docs/PRD.md) · [UI Design](docs/UI_DESIGN.md) | Product behavior, flows, and visual specs (`design/`) |
+| [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [Algorithms](docs/ALGORITHMS.md) | Data model, commands, CP-SAT scheduling, reminders, and recovery |
+| [API Reference](docs/API.md) · [OpenAPI](contracts/openapi.json) · [Business Rules](contracts/business-rules.md) | Shared wire contracts and scheduling invariants |
+| [Test Plan](docs/TEST_PLAN.md) · [Deployment](deploy/README.md) | Test matrix, container setup, and remote deployment |
+
+## Privacy & Runtime Notes
+
+The backend is a stateless FastAPI compute service. Automatic replanning strips titles, descriptions, locations, and instructor names; explicit AI import and refinement requests send only the current input and required schedule context (see [API Reference](docs/API.md)). System notifications, desktop cards, and background tasks depend on device and app permissions.
+
+## Contributors
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request.
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/linxitian">
+        <img src="https://avatars.githubusercontent.com/u/99585804?v=4" width="64" alt="linxitian" /><br />
+        <sub><b>linxitian</b></sub>
+      </a><br />
+      <sub>Creator &amp; Maintainer</sub>
+    </td>
+  </tr>
+</table>
