@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from ..dto import Block, Draft, Item, PendingTime, Snapshot, UpsertBlock, UpsertItem
+from ..dto import Block, Draft, Interval, Item, PendingTime, Snapshot, UpsertBlock, UpsertItem
 from ..scheduler.timebox import check, exact, local, zone
 from .semantics import _explicit_dates, relative_day, uid, fixed_time_evidence, date_clause
 from .shapes import Edit, Finding
@@ -24,6 +24,122 @@ def minute(clock: str | None, stamp: datetime | None, tz) -> int | None:
         v = stamp.astimezone(tz)
         return v.hour * 60 + v.minute
     return None
+
+
+def pending_window(hint: PendingTime | None, tz) -> Interval | None:
+    if not hint or not hint.localDate:
+        return None
+    start_minute = hint.startMinute if hint.startMinute is not None else 0
+    if hint.endMinute is not None:
+        if hint.startMinute is not None and hint.endMinute < hint.startMinute:
+            end_day, end_minute = hint.localDate + timedelta(days=1), hint.endMinute
+        elif hint.endMinute > start_minute:
+            end_day, end_minute = hint.localDate, hint.endMinute
+        else:
+            start_minute, end_day, end_minute = 0, hint.localDate + timedelta(days=1), 0
+    else:
+        end_day, end_minute = hint.localDate + timedelta(days=1), 0
+    return Interval(
+        startAt=exact(local(hint.localDate, start_minute, tz), tz),
+        endAt=exact(local(end_day, end_minute, tz), tz),
+    )
+
+
+_DEADLINE_CUE = re.compile(r"截止|之前|前交|前提交|前完成|以前|ddl", re.IGNORECASE)
+_CLOCK_RANGE = re.compile(
+    r"(上午|早上|早晨|中午|下午|晚上|傍晚)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2}分?)?)\s*"
+    r"[-~—–～至到]\s*(上午|早上|早晨|中午|下午|晚上|傍晚)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2}分?)?)"
+)
+_SINGLE_CLOCK = re.compile(
+    r"(上午|早上|早晨|中午|下午|晚上|傍晚)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2}分?)?)"
+)
+
+
+def _clock_minute(period: str | None, hour_text: str, colon_min: str | None, dian_min: str | None) -> int | None:
+    hour = int(hour_text)
+    if colon_min is not None:
+        mins = int(colon_min)
+    elif dian_min == "半":
+        mins = 30
+    elif dian_min:
+        mins = int(re.sub(r"\D", "", dian_min))
+    else:
+        mins = 0
+    if not (0 <= hour <= 24 and 0 <= mins <= 59):
+        return None
+    if period in ("下午", "晚上", "傍晚") and 1 <= hour <= 11:
+        hour += 12
+    elif period == "中午" and 1 <= hour <= 5:
+        hour += 12
+    total = hour * 60 + mins
+    return total if 0 <= total <= 1440 else None
+
+
+def text_hint(text: str, today: date) -> tuple[PendingTime | None, bool]:
+    """Extract an unambiguous single-date hint from raw text (and whether it is a deadline cue)."""
+    raw = text.strip()
+    if not raw:
+        return None, False
+    dates = _explicit_dates(raw, today)
+    day = next(iter(dates)) if len(dates) == 1 else (relative_day(raw, today) if not dates else None)
+    if not day:
+        return None, False
+    start_min: int | None = None
+    end_min: int | None = None
+    if m := _CLOCK_RANGE.search(raw):
+        p1, p2 = m[1], m[5] or m[1]
+        start_min = _clock_minute(p1, m[2], m[3], m[4])
+        end_min = _clock_minute(p2, m[6], m[7], m[8])
+        if start_min is not None and end_min is not None and end_min <= start_min and not m[5] and end_min + 720 <= 1440:
+            end_min += 720
+    else:
+        clocks = [
+            _clock_minute(m[1], m[2], m[3], m[4])
+            for m in _SINGLE_CLOCK.finditer(raw)
+        ]
+        clocks = [c for c in clocks if c is not None]
+        if len(clocks) == 1:
+            start_min = clocks[0]
+    hint = PendingTime(
+        localDate=day,
+        startMinute=start_min if start_min != 1440 else 0,
+        endMinute=end_min if end_min != 1440 else None,
+        minutes=None,
+        relativeDay=None,
+    )
+    return hint, bool(_DEADLINE_CUE.search(raw))
+
+
+def activate_pending(
+    item: Item,
+    tz,
+    today: date | None = None,
+    deadline: datetime | None = None,
+    earliest: datetime | None = None,
+) -> None:
+    hint = item.pendingTime
+    if not hint:
+        return
+    is_deadline = False
+    if not hint.localDate and today and not item.executionWindows and not item.deadlineAt and not item.earliestStartAt:
+        raw = item.description if item.description and item.title in item.description else f"{item.title}\n{item.description}".strip()
+        inferred, is_deadline = text_hint(raw, today)
+        if inferred:
+            hint = inferred
+    if is_deadline and hint.localDate and not item.deadlineAt and not deadline:
+        due_min = hint.endMinute if hint.endMinute is not None else hint.startMinute if hint.startMinute is not None else 23 * 60 + 59
+        item.deadlineAt = exact(local(hint.localDate, min(due_min, 23 * 60 + 59), tz), tz)
+    elif not item.executionWindows:
+        window = pending_window(hint, tz)
+        if (
+            window
+            and (not deadline or window.startAt < deadline)
+            and (not earliest or earliest < window.endAt)
+        ):
+            item.executionWindows = [window]
+    if not item.estimatedMinutes and hint.minutes:
+        item.estimatedMinutes = item.remainingMinutes = hint.minutes
+    item.pendingTime = None
 
 
 def facts(f: Finding, s: Snapshot, ref: datetime | None, images: bool) -> PendingTime:

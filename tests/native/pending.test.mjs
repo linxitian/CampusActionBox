@@ -1,17 +1,22 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {DB,start,action,now} from './db.mjs'
-import {newItem,snapshot} from '../../frontend/entry/src/main/ets/domain/State.ts'
-import {calendar,MINUTE,DAY,ms} from '../../frontend/entry/src/main/ets/domain/Time.ts'
+import {newItem,policy,snapshot} from '../../frontend/entry/src/main/ets/domain/State.ts'
+import {calendar,dateKey,MINUTE,DAY,ms} from '../../frontend/entry/src/main/ets/domain/Time.ts'
 import {onlyUntimed,previewRequest,confirmDraft,overlay} from '../../frontend/entry/src/main/ets/domain/Draft.ts'
 import {offline,repairAfterCommand} from '../../frontend/entry/src/main/ets/domain/Planner.ts'
-import {dayView,tasks} from '../../frontend/entry/src/main/ets/domain/Views.ts'
+import {dayView,tasks,windowLabel} from '../../frontend/entry/src/main/ets/domain/Views.ts'
+import {planningReason} from '../../frontend/entry/src/main/ets/domain/PlanView.ts'
 import {semester,saveTerm} from '../../frontend/entry/src/main/ets/domain/Settings.ts'
 import {unpack,pack} from '../../frontend/entry/src/main/ets/domain/Backup.ts'
 import {editData,saveFields} from '../../frontend/entry/src/main/ets/domain/Editor.ts'
 import {initialQuick,quickSave} from '../../frontend/entry/src/main/ets/domain/CalendarActions.ts'
-import {emptyTime,hidePending,pendingItems,pointGroups,partialDraft,startPoints,textDraft,upgradePreview,
+import {activatePending,emptyTime,hidePending,inferTextTiming,needsTextParse,pendingItems,pendingWindow,pointGroups,partialDraft,startPoints,textDraft,upgradePreview,
   guidanceFor,pendingOnDay} from '../../frontend/entry/src/main/ets/domain/Pending.ts'
+import {cancelMany} from '../../frontend/entry/src/main/ets/domain/Lifecycle.ts'
+import {changeCard} from '../../frontend/entry/src/main/ets/domain/ChangeView.ts'
+import {participate,workingDraft} from '../../frontend/entry/src/main/ets/domain/Dialogue.ts'
+import {canSplit} from '../../frontend/entry/src/main/ets/domain/AutoSteps.ts'
 
 function draft(repo,items) {
   const d=partialDraft(repo.state,items,'testdraft')
@@ -159,4 +164,206 @@ test('a valid fixed appointment remains saveable if planners are unavailable',as
   await commit(r,d)
   assert.equal(r.state.schedule.blocks.length,1)
   assert.equal(r.state.lastPlan,null)
+})
+
+test('selecting a subset of pending items supports batch ignore, subset supplement, and atomic batch delete with undo',async()=>{
+  const db=new DB(),r=await start(db,repairAfterCommand)
+  const a=newItem('a','班会','FIXED',r.state.schedule.preferences)
+  a.pendingTime={...emptyTime(),localDate:'2026-11-30',startMinute:600}
+  a.reminderMinutes=10
+  const b=newItem('b','算法课','COURSE',r.state.schedule.preferences)
+  b.pendingCourses=[{id:'slotb',semesterId:null,weekday:1,startPeriod:1,endPeriod:2,weeks:[1,2],teacher:'王',location:'B201',parity:null}]
+  const c=newItem('c','交实验报告','FLEXIBLE',r.state.schedule.preferences)
+  c.pendingTime=emptyTime()
+  await commit(r,draft(r,[a,b,c]),'seed')
+  assert.deepEqual(pendingItems(r.state.schedule).map(i=>i.id),['a','b','c'])
+
+  // Batch ignore only selected subset ['a', 'c']; 'b' stays active.
+  await r.updateLocal(s=>hidePending(s,['a','c','a'],true),now)
+  assert.deepEqual(pendingItems(r.state.schedule,r.state.options.hiddenPending).map(i=>i.id),['b'])
+  assert.deepEqual(r.state.options.hiddenPending.slice().sort(),['a','c'])
+  // Restore only 'a'; 'c' remains ignored.
+  await r.updateLocal(s=>hidePending(s,['a'],false),now)
+  assert.deepEqual(pendingItems(r.state.schedule,r.state.options.hiddenPending).map(i=>i.id),['a','b'])
+  assert.deepEqual(r.state.options.hiddenPending,['c'])
+
+  // Supplement only selected subset ['a', 'c'], leaving 'b' out of the draft.
+  const subset=r.state.schedule.items.filter(i=>['a','c'].includes(i.id))
+  const subDraft=workingDraft(r.state,subset,'sub1')
+  assert.deepEqual(subDraft.operations.map(o=>o.value.id),['a','c'])
+  const fields=editData(r.state,'a','','',subDraft)
+  fields.end='10:50'
+  saveFields(r.state,fields,'interval',now,subDraft)
+  await commit(r,subDraft,'subfill',{supplement:true,hash:''})
+  assert.deepEqual(pendingItems(r.state.schedule).map(i=>i.id),['b','c'])
+  assert.equal(r.state.schedule.blocks.length,1)
+
+  // Atomic batch delete selected subset ['b', 'c'] (with duplicate ID) while 'a' stays untouched.
+  const del=action('delbc',r.state.schedule.revision,'DELETE')
+  del.description='已删除 2 项日程'
+  assert.equal(await r.command(del,s=>{cancelMany(s,['b','c','b'],del.at,true)}),true)
+  assert.equal(pendingItems(r.state.schedule).length,0)
+  assert.equal(r.state.schedule.blocks.length,1)
+  assert.ok(r.state.deleted.b && r.state.deleted.c && !r.state.deleted.a)
+  const log=await r.findChange('delbc')
+  const card=changeCard(log,r.state.schedule)
+  assert.equal(card.canUndo,true)
+  assert.equal(card.multiple,true)
+  assert.equal(card.lines.length,2)
+
+  // Reject deleting already-deleted items.
+  await assert.rejects(()=>r.command(action('delagain',r.state.schedule.revision,'DELETE'),
+    s=>{cancelMany(s,['b','c'],now,true)}),/所选内容已移除/)
+
+  // Single undo atomically restores both 'b' and 'c' (with 'c' still in ignored list) and passes FK check.
+  assert.equal(await r.undo(action('undodel',r.state.schedule.revision,'UNDO'),'delbc'),true)
+  const reboot=await start(db,repairAfterCommand)
+  assert.deepEqual(pendingItems(reboot.state.schedule).map(i=>i.id),['b','c'])
+  assert.deepEqual(pendingItems(reboot.state.schedule,reboot.state.options.hiddenPending).map(i=>i.id),['b'])
+  assert.ok(!reboot.state.deleted.b && !reboot.state.deleted.c)
+  assert.deepEqual(await db.rows('PRAGMA foreign_key_check'),[])
+})
+
+test('auto-planning a dated pending task preserves its date window across steps, offline planning, persistence and undo',async()=>{
+  const db=new DB(),r=await start(db,repairAfterCommand)
+  const zone='Asia/Shanghai'
+  const wDay=pendingWindow({...emptyTime(),localDate:'2026-12-02'},zone)
+  assert.equal(windowLabel(wDay,zone),'限 12月2日')
+  const wFrom=pendingWindow({...emptyTime(),localDate:'2026-12-02',startMinute:840},zone)
+  assert.equal(windowLabel(wFrom,zone),'12月2日 14:00 起')
+  const wRange=pendingWindow({...emptyTime(),localDate:'2026-12-02',startMinute:840,endMinute:1050},zone)
+  assert.equal(windowLabel(wRange,zone),'12月2日 14:00–17:30')
+  const wCross=pendingWindow({...emptyTime(),localDate:'2026-12-02',startMinute:1320,endMinute:60},zone)
+  assert.equal(windowLabel(wCross,zone),'12月2日 22:00–12月3日 01:00')
+  assert.equal(pendingWindow(emptyTime(),zone),null)
+
+  const item=newItem('lib','去图书馆学习','PROJECT',r.state.schedule.preferences)
+  item.pendingTime={...emptyTime(),localDate:'2026-12-02'}
+  item.estimatedMinutes=item.remainingMinutes=131
+  const s1={id:'s1',itemId:'lib',title:'确定学习内容与资料',description:'',estimatedMinutes:11,remainingMinutes:11,
+    status:'PENDING',deadlineAt:null,sessionPolicy:policy(r.state.schedule.preferences),revision:1}
+  const s2={id:'s2',itemId:'lib',title:'到图书馆学习',description:'',estimatedMinutes:120,remainingMinutes:120,
+    status:'PENDING',deadlineAt:null,sessionPolicy:policy(r.state.schedule.preferences),revision:1}
+  const d=draft(r,[item])
+  d.operations.push({op:'UPSERT_STEP',value:s1,expectedRevision:null},{op:'UPSERT_STEP',value:s2,expectedRevision:null})
+  d.dependencies=[{predecessorId:'s1',successorId:'s2'}]
+  d.dependencyReplaceItemIds=['lib']
+  await commit(r,d,'seedlib')
+
+  // Simulate Preview "自动规划步骤" (activatePending -> participate -> offline solve)
+  const planDraft=workingDraft(r.state,r.state.schedule.items,'planlib')
+  const target=planDraft.operations.find(o=>o.op==='UPSERT_ITEM').value
+  activatePending(target,zone)
+  participate(target,r.state.schedule.preferences)
+  assert.equal(target.pendingTime,null)
+  assert.equal(target.executionWindows.length,1)
+  assert.equal(windowLabel(target.executionWindows[0],zone),'限 12月2日')
+  const sol=offline(previewRequest(r.state,planDraft,now,'solvelib'))
+  assert.equal(sol.unscheduled.length,0)
+  assert.ok(sol.operations.length>=2)
+  assert.ok(sol.operations.every(o=>dateKey(ms(o.block.startAt),zone)==='2026-12-02' &&
+    dateKey(ms(o.block.endAt),zone)==='2026-12-02'))
+  const s1End=Math.max(...sol.operations.filter(o=>o.block.stepId==='s1').map(o=>ms(o.block.endAt)))
+  const s2Start=Math.min(...sol.operations.filter(o=>o.block.stepId==='s2').map(o=>ms(o.block.startAt)))
+  assert.ok(s1End<=s2Start)
+
+  // Confirm persists executionWindows across restart and shows human-friendly reason; undo restores pendingTime.
+  planDraft.plan=sol
+  await commit(r,planDraft,'applylib',{supplement:true,hash:''})
+  const reboot=await start(db,repairAfterCommand)
+  const saved=reboot.state.schedule.items.find(i=>i.id==='lib')
+  assert.equal(saved.pendingTime,undefined)
+  assert.equal(saved.executionWindows.length,1)
+  assert.ok(planningReason(reboot.state,saved,now).includes('仅在 12月2日 安排'))
+  await reboot.undo(action('undolib',reboot.state.schedule.revision,'UNDO'),'confirmapplylib')
+  const reverted=reboot.state.schedule.items.find(i=>i.id==='lib')
+  assert.equal(reverted.pendingTime?.localDate,'2026-12-02')
+  assert.equal(reverted.executionWindows.length,0)
+
+  // workingDraft(..., whole=true, include=['u']) keeps localDate AND keeps estimatedMinutes null so breakdown can split.
+  const u=newItem('u','读论文','FLEXIBLE',reboot.state.schedule.preferences)
+  u.pendingTime={...emptyTime(),localDate:'2026-12-03'}
+  await commit(reboot,draft(reboot,[u]),'seedu')
+  const wholeDraft=workingDraft(reboot.state,reboot.state.schedule.items.filter(i=>i.id==='u'),'whole1',true,['u'])
+  const wu=wholeDraft.operations.find(o=>o.op==='UPSERT_ITEM').value
+  assert.equal(wu.pendingTime,null)
+  assert.equal(wu.estimatedMinutes,null)
+  assert.equal(windowLabel(wu.executionWindows[0],zone),'限 12月3日')
+  assert.equal(canSplit(reboot.state.schedule,wholeDraft,wu,now),true)
+})
+
+test('raw-text imported task extracts date, time range, deadline cues and avoids building-number traps during offline planning',async()=>{
+  const r=await start()
+  const zone='Asia/Shanghai'
+  // Building numbers like "17号楼" must never be misread as calendar dates.
+  assert.equal(inferTextTiming('去17号楼拿快递',now,zone),null)
+  assert.equal(inferTextTiming('背单词',now,zone),null)
+  assert.equal(inferTextTiming('12月2日和12月4日复习',now,zone),null)
+
+  // Bare day-of-month ("2号" on Nov 30 -> Dec 2) imported via raw text schedules strictly on Dec 2 offline.
+  const raw=textDraft(r.state,'2号去图书馆学习','raw1','libraw')
+  const item=raw.operations[0].value
+  assert.equal(needsTextParse(item),true)
+  activatePending(item,zone,now)
+  participate(item,r.state.schedule.preferences,now)
+  assert.equal(needsTextParse(item),false)
+  assert.equal(item.executionWindows.length,1)
+  assert.equal(windowLabel(item.executionWindows[0],zone),'限 12月2日')
+  assert.equal(windowLabel({startAt:'2026-12-02T00:00:00+08:00',endAt:'2026-12-02T23:59:00+08:00'},zone),'限 12月2日')
+  const sol=offline(previewRequest(r.state,raw,now,'solveraw'))
+  assert.ok(sol.operations.length>=1)
+  assert.ok(sol.operations.every(o=>dateKey(ms(o.block.startAt),zone)==='2026-12-02'))
+
+  // Relative day + clock range ("明天下午2点到5点去图书馆学习") locks into Dec 1 14:00-17:00.
+  const ranged=textDraft(r.state,'明天下午2点到5点去图书馆学习','raw2','lib2')
+  const rItem=ranged.operations[0].value
+  activatePending(rItem,zone,now)
+  assert.equal(windowLabel(rItem.executionWindows[0],zone),'12月1日 14:00–17:00')
+
+  // Deadline cue ("12月2日之前提交实验报告") sets deadlineAt instead of restricting execution to only Dec 2.
+  const due=textDraft(r.state,'12月2日之前提交实验报告','raw3','lib3')
+  const dItem=due.operations[0].value
+  activatePending(dItem,zone,now)
+  assert.equal(dItem.executionWindows.length,0)
+  assert.equal(dateKey(ms(dItem.deadlineAt),zone),'2026-12-02')
+})
+
+test('single-date AVAILABLE overrides weekly PROTECTED and confirmDraft preserves tight out-of-hours coverage across later edits and undo',async()=>{
+  const db=new DB(),r=await start(db,repairAfterCommand)
+  const zone='Asia/Shanghai'
+  const item=newItem('late','晚间复习','FLEXIBLE',r.state.schedule.preferences)
+  item.estimatedMinutes=item.remainingMinutes=45
+  item.executionWindows=[{startAt:'2026-12-02T21:00:00+08:00',endAt:'2026-12-02T22:30:00+08:00'}]
+  const d=draft(r,[item])
+  // Without a temporary single-date rule, default 09:00-21:00 blocks 21:00-22:30.
+  assert.equal(offline(previewRequest(r.state,d,now,'blocked')).operations.length,0)
+  // Add a temporary single-date AVAILABLE override (including overlapping weekly dinner 18:00-19:00 too).
+  const temp=JSON.parse(JSON.stringify(r.state.schedule.preferences))
+  temp.rules.push({weekday:null,localDate:'2026-12-02',startMinute:1260,endMinute:1350,kind:'AVAILABLE',weight:100,reason:'本次延长'})
+  d.temporaryPreferences=temp
+  const sol=offline(previewRequest(r.state,d,now,'extended'))
+  assert.equal(sol.unscheduled.length,0)
+  assert.equal(sol.operations.length,1)
+  assert.equal(dateKey(ms(sol.operations[0].block.startAt),zone),'2026-12-02')
+  d.plan=sol
+  await commit(r,d,'save-late')
+
+  // Weekly rules remain 09:00-21:00; only tight Dec 2 single-date override (21:00-21:45) is stored.
+  const added=r.state.schedule.preferences.rules.filter(rule=>rule.localDate==='2026-12-02' && rule.kind==='AVAILABLE')
+  assert.equal(added.length,1)
+  assert.deepEqual([added[0].startMinute,added[0].endMinute],[1260,1305])
+  assert.ok(r.state.schedule.preferences.rules.every(rule=>rule.localDate!==null || rule.kind!=='AVAILABLE' || rule.endMinute===1260))
+
+  // A subsequent unrelated edit triggering repairAfterCommand MUST keep the 21:00-21:45 block ACTIVE.
+  const other=newItem('other','普通待办','FLEXIBLE',r.state.schedule.preferences)
+  other.pendingTime=emptyTime()
+  await commit(r,draft(r,[other]),'unrelated')
+  const reboot=await start(db,repairAfterCommand)
+  const kept=reboot.state.schedule.blocks.find(b=>b.itemId==='late')
+  assert.equal(kept.status,'ACTIVE')
+
+  // Undo of the extended import removes both the block and the one-off Dec 2 rule.
+  await reboot.undo(action('undo-unrelated',reboot.state.schedule.revision,'UNDO'),'confirmunrelated')
+  await reboot.undo(action('undo-late',reboot.state.schedule.revision,'UNDO'),'confirmsave-late')
+  assert.equal(reboot.state.schedule.preferences.rules.filter(rule=>rule.localDate==='2026-12-02').length,0)
 })

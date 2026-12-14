@@ -363,6 +363,14 @@ async def refine_draft(request: Request):
         return result(d)
     d = refine(data.draft, data.snapshot, patch, data.instruction)
     prior = {i.id: i for i in values(data.draft, "ITEM")}
+    prior_order = [i.id for i in values(data.draft, "ITEM")]
+    explicit_ids = {
+        prior_order[e.index - 1]
+        for e in patch.edits
+        if e.minutes and not e.step and 1 <= e.index <= len(prior_order)
+    }
+    if patch.batch and patch.batch.minutes:
+        explicit_ids.update(prior_order)
     for item in values(d, "ITEM"):
         if item.kind not in ("PROJECT", "FLEXIBLE") or item.pendingTime:
             continue
@@ -371,16 +379,23 @@ async def refine_draft(request: Request):
             continue
         if any(x.itemId == item.id for x in values(d, "STEP") + data.snapshot.steps):
             continue
+        has_budget = bool(
+            item.id in explicit_ids
+            or (previous and (previous.estimatedMinutes or (previous.pendingTime and previous.pendingTime.minutes)))
+        )
+        budget = item.estimatedMinutes if has_budget else None
         try:
-            pieces = await request.app.state.model.ask(
-                Parts,
-                prompts.BREAKDOWN,
-                item.model_dump(
-                    mode="json", include={"title", "description", "estimatedMinutes", "deadlineAt"}
-                ),
+            body = item.model_dump(
+                mode="json", include={"title", "description", "estimatedMinutes", "deadlineAt"}
             )
+            if budget is None:
+                body["estimatedMinutes"] = None
+            pieces = await request.app.state.model.ask(Parts, prompts.BREAKDOWN, body)
             if pieces.steps:
-                set_steps(d, item, pieces.steps, data.snapshot, item.estimatedMinutes)
+                set_steps(d, item, pieces.steps, data.snapshot, budget)
+                if budget is None and d.notices:
+                    prefix = f"「{item.title}」暂按 "
+                    d.notices = [n for n in d.notices if not n.startswith(prefix)]
         except Failure:
             d.notices = [*(d.notices or []), f"「{item.title}」暂未完成拆解，已保留整项任务。"]
     return await propose(

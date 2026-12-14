@@ -70,6 +70,7 @@ struct Index {
     }.hideTitleBar(true).backgroundColor(BG)
     .onBackPressed(()=>{
       if(name==='settings' && (param.id==='study'||param.id==='schedule'))return this.vm.guardPreferenceBack?.() ?? false
+      if(name==='untimed')return this.vm.guardUntimedBack?.() ?? false
       return false
     })
   }

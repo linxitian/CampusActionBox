@@ -1,5 +1,5 @@
 import { pendingOnDay, timeHint } from './Pending'
-import type { Block, Item, Snapshot, Step, Period } from './Contracts'
+import type { Block, Interval, Item, Snapshot, Step, Period } from './Contracts'
 import type { State } from './State'
 import { calendar, dateKey, weekNo, weekday, monday, ms, at, inDay, minuteOf, hm, MINUTE, live, occupied } from './Time'
 import { availableMinutes, riskScore, remaining, executionMinutes, freeDays, minutes } from './Availability'
@@ -17,6 +17,16 @@ export function timeLabel(b:Block,zone:string):string {
   const first=dateKey(ms(b.startAt),zone),last=dateKey(ms(b.endAt),zone)
   return hm(minuteOf(ms(b.startAt),zone))+' – '+
     (first===last?'':inDay(first,1)===last?'次日 ':md(last)+' ')+hm(minuteOf(ms(b.endAt),zone))
+}
+export function windowLabel(w:Interval,zone:string):string {
+  const a=ms(w.startAt),z=ms(w.endAt)
+  const startDay=dateKey(a,zone),endDay=dateKey(z,zone)
+  const startMin=minuteOf(a,zone),endMin=minuteOf(z,zone)
+  const endOfDay=z===at(inDay(startDay,1),0,zone) || (startDay===endDay && endMin>=1439)
+  if (startMin===0 && endOfDay) return '限 '+md(startDay)
+  if (startMin>0 && endOfDay) return md(startDay)+' '+hm(startMin)+' 起'
+  if (startDay===endDay) return md(startDay)+' '+hm(startMin)+'–'+hm(endMin)
+  return dateTime(a,zone)+'–'+dateTime(z,zone)
 }
 export function parseTime(value:string,zone:string):number {
   const parts=value.trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{1,2})[:：](\d{2})$/)

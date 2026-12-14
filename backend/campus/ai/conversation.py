@@ -60,6 +60,33 @@ def details(d: Draft, s: Snapshot) -> dict:
         sessionMinutes=pref.preferredSessionMinutes,
         preserveExistingPlans=pref.preserveExistingPlans,
     )
+    grouped: dict[tuple[str, int, int], list[int]] = {}
+    dated_rules: list[dict] = []
+    for r in pref.rules:
+        if r.kind not in ("AVAILABLE", "PROTECTED"):
+            continue
+        if r.localDate is not None:
+            dated_rules.append(
+                dict(
+                    localDate=r.localDate.isoformat(),
+                    kind=r.kind,
+                    start=f"{r.startMinute // 60:02}:{r.startMinute % 60:02}",
+                    end=f"{r.endMinute // 60:02}:{r.endMinute % 60:02}",
+                )
+            )
+        elif r.weekday is not None:
+            grouped.setdefault((r.kind, r.startMinute, r.endMinute), []).append(r.weekday)
+    schedule_rules = [
+        dict(
+            days=sorted(set(days)),
+            kind=kind,
+            start=f"{start // 60:02}:{start % 60:02}",
+            end=f"{end // 60:02}:{end % 60:02}",
+        )
+        for (kind, start, end), days in sorted(grouped.items())
+    ] + dated_rules[:20]
+    if schedule_rules:
+        summary["scheduleRules"] = schedule_rules[:36]
     if d.temporaryPreferences:
         summary["temporaryRules"] = [
             r.model_dump(mode="json", exclude={"reason"})
@@ -102,7 +129,16 @@ def details(d: Draft, s: Snapshot) -> dict:
     summary["previewSlots"] = windows
     if d.plan:
         summary["pending"] = [
-            dict(index=names[u.itemId], reason=u.reason, minutes=u.remainingMinutes)
+            dict(
+                index=names[u.itemId],
+                step=(
+                    steps.get(u.itemId, []).index(u.stepId) + 1
+                    if u.stepId and u.stepId in steps.get(u.itemId, [])
+                    else None
+                ),
+                reason=u.reason,
+                minutes=u.remainingMinutes,
+            )
             for u in d.plan.unscheduled
             if u.itemId in names
         ][:30]

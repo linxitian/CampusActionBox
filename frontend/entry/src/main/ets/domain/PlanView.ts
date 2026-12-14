@@ -2,7 +2,7 @@ import type { Block, Item, Snapshot, Step, Unscheduled } from './Contracts'
 import type { State } from './State'
 import { executionMinutes, remaining } from './Availability'
 import { calendar, dateKey, live, ms, MINUTE, occupied } from './Time'
-import { dateTime, duration, parts, reasonText, timeLabel } from './Views'
+import { dateTime, duration, parts, reasonText, timeLabel, windowLabel } from './Views'
 
 export interface PlanDay {
   date:string
@@ -82,7 +82,7 @@ export function planningReason(state:State,i:Item,now:number):string {
   if(related && last?.replanMode==='DEVICE')facts.push('本次由设备按课表和作息安排')
   if(s.dependencies.some(e=>steps.some(x=>x.id===e.successorId)))facts.push('按步骤的前置关系安排')
   if(i.earliestStartAt)facts.push('最早从 '+dateTime(ms(i.earliestStartAt),zone)+' 开始')
-  if(i.executionWindows?.length)facts.push('仅使用指定的 '+i.executionWindows.length+' 个时间范围')
+  if(i.executionWindows?.length)facts.push('仅在 '+i.executionWindows.map(w=>windowLabel(w,zone).replace(/^限 /,'')).join('、')+' 安排')
   const locks=active.filter(b=>b.mobility==='LOCKED').length
   if(locks)facts.push('保留了 '+locks+' 个锁定时段')
   if(active.length) {

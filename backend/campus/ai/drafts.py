@@ -6,7 +6,9 @@ from datetime import datetime, timedelta
 import re
 
 from ..dto import (
+    AvailabilityRule,
     Draft,
+    Interval,
     Snapshot,
     Item,
     Block,
@@ -27,7 +29,7 @@ from ..dto import (
     Step,
 )
 from ..boundary import stale
-from ..scheduler.timebox import check, zone
+from ..scheduler.timebox import check, exact, local, merge, subtract, zone
 from ..scheduler.ordering import topology
 from .semantics import (
     uid,
@@ -45,7 +47,15 @@ from .semantics import (
 )
 from .shapes import Findings, Finding, Edit, Refinement, StepEdit
 from .steps import apply_step_edits
-from .partial import allow_partial, facts, resolve_time, normalize_edit_time
+from .partial import (
+    activate_pending,
+    allow_partial,
+    facts,
+    minute,
+    normalize_edit_time,
+    pending_window,
+    resolve_time,
+)
 from .academic import (
     Session,
     as_term,
@@ -358,6 +368,137 @@ def set_minutes(target: Item | Step, minutes: int, parts: list[Step] | None = No
         target.remainingMinutes = minutes - spent
 
 
+def _merge_intervals(intervals: list[Interval]) -> list[Interval]:
+    if len(intervals) <= 1:
+        return list(intervals)
+    ordered = sorted(intervals, key=lambda w: (w.startAt, w.endAt))
+    out: list[Interval] = [ordered[0]]
+    for w in ordered[1:]:
+        if w.startAt <= out[-1].endAt:
+            if w.endAt > out[-1].endAt:
+                out[-1] = Interval(startAt=out[-1].startAt, endAt=w.endAt)
+        else:
+            out.append(w)
+    return out
+
+
+def _day_free_minutes(pref, day) -> list[tuple[int, int]]:
+    rules = [r for r in pref.rules if r.localDate == day or r.weekday == day.isoweekday()]
+    w_avail = [(r.startMinute, r.endMinute) for r in rules if r.localDate is None and r.kind == "AVAILABLE"]
+    w_prot = [(r.startMinute, r.endMinute) for r in rules if r.localDate is None and r.kind == "PROTECTED"]
+    d_avail = [(r.startMinute, r.endMinute) for r in rules if r.localDate == day and r.kind == "AVAILABLE"]
+    d_prot = [(r.startMinute, r.endMinute) for r in rules if r.localDate == day and r.kind == "PROTECTED"]
+    return subtract(merge(subtract(w_avail, w_prot) + d_avail), d_prot)
+
+
+def _unlock_explicit_windows(d: Draft, s: Snapshot, windows: list[Interval]) -> None:
+    """Honor explicit user-commanded clock ranges that extend beyond default availability or weekly breaks."""
+    if not windows:
+        return
+    tz = zone(s.preferences.timezone)
+    pref = (d.temporaryPreferences or s.preferences).model_copy(deep=True)
+    changed = False
+    for w in windows:
+        if w.endAt <= w.startAt or (w.endAt - w.startAt) > timedelta(days=1):
+            continue
+        a = w.startAt.astimezone(tz)
+        z = w.endAt.astimezone(tz)
+        start_min = a.hour * 60 + a.minute
+        end_min = z.hour * 60 + z.minute
+        next_midnight = z.date() == a.date() + timedelta(days=1) and end_min == 0
+        same_day_end = z.date() == a.date() and end_min >= 1439
+        if start_min == 0 and (next_midnight or same_day_end):
+            # Date-only full-day constraint still respects user's normal sleep/meal schedule.
+            continue
+        # "From HH:MM onward" (ends at midnight) unlocks only when HH:MM itself is outside current free time.
+        if next_midnight:
+            day_free = _day_free_minutes(pref, a.date())
+            if any(left <= start_min < right for left, right in day_free):
+                continue
+        slices: list[tuple] = []
+        if z.date() == a.date():
+            slices.append((a.date(), start_min, min(1440, end_min + (1 if z.second > 0 and end_min < 1440 else 0))))
+        else:
+            if start_min < 1440:
+                slices.append((a.date(), start_min, 1440))
+            if end_min > 0:
+                slices.append((z.date(), 0, min(1440, end_min)))
+        for day, left, right in slices:
+            if left >= right:
+                continue
+            missing = subtract([(left, right)], _day_free_minutes(pref, day))
+            if not missing:
+                continue
+            existing = [
+                (r.startMinute, r.endMinute)
+                for r in pref.rules
+                if r.localDate == day and r.kind == "AVAILABLE"
+            ]
+            merged_ranges = merge(existing + missing)
+            pref.rules = [
+                r for r in pref.rules if not (r.localDate == day and r.kind == "AVAILABLE")
+            ] + [
+                AvailabilityRule(
+                    weekday=None,
+                    localDate=day,
+                    startMinute=lo,
+                    endMinute=hi,
+                    kind="AVAILABLE",
+                    weight=100,
+                    reason="本次延长时段",
+                )
+                for lo, hi in merged_ranges
+            ]
+            # If a previous temporary single-date PROTECTED rule blocked this explicitly requested slice, trim it.
+            next_rules: list[AvailabilityRule] = []
+            for r in pref.rules:
+                if r.localDate == day and r.kind == "PROTECTED":
+                    for lo, hi in subtract([(r.startMinute, r.endMinute)], missing):
+                        next_rules.append(r.model_copy(update={"startMinute": lo, "endMinute": hi}))
+                else:
+                    next_rules.append(r)
+            pref.rules = next_rules
+            changed = True
+    if changed:
+        d.temporaryPreferences = pref if pref != s.preferences else None
+
+
+def _sync_temp_available_to_windows(
+    d: Draft, s: Snapshot, added_rules: list[AvailabilityRule], edited_window_ids: set[str]
+) -> None:
+    """When temporary single-date AVAILABLE rules are added, expand matching item windows on that date."""
+    dated = [r for r in added_rules if r.localDate is not None and r.kind == "AVAILABLE"]
+    if not dated:
+        return
+    tz = zone(s.preferences.timezone)
+    for item in values(d, "ITEM"):
+        if item.kind not in ("FLEXIBLE", "PROJECT") or not item.executionWindows or item.id in edited_window_ids:
+            continue
+        extra: list[Interval] = []
+        item_days = {
+            d0
+            for w in item.executionWindows
+            for d0 in (w.startAt.astimezone(tz).date(), (w.endAt - timedelta(seconds=1)).astimezone(tz).date())
+        }
+        for r in dated:
+            if r.localDate in item_days:
+                extra.append(
+                    Interval(
+                        startAt=exact(local(r.localDate, r.startMinute, tz), tz),
+                        endAt=exact(
+                            local(
+                                r.localDate + timedelta(days=1) if r.endMinute == 1440 else r.localDate,
+                                0 if r.endMinute == 1440 else r.endMinute,
+                                tz,
+                            ),
+                            tz,
+                        ),
+                    )
+                )
+        if extra:
+            item.executionWindows = _merge_intervals(list(item.executionWindows) + extra)
+
+
 def create_draft(found: Findings, s: Snapshot, reference: datetime | None, images: bool) -> Draft:
     d = Draft(
         id=uid(),
@@ -548,7 +689,7 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
                 prioritySource="AUTO",
                 importance=f.importance if f.importance is not None else 50,
                 earliestStartAt=f.earliestStartAt,
-                executionWindows=f.executionWindows or [],
+                executionWindows=_merge_intervals(f.executionWindows or []),
                 reminderMinutes=f.reminderMinutes,
                 sessionPolicy=session(s.preferences, f.splittable, f.maxSession),
                 revision=1,
@@ -588,18 +729,36 @@ def create_draft(found: Findings, s: Snapshot, reference: datetime | None, image
                 d.autoEstimateItemIds.append(item.id)
             if not item.estimatedMinutes:
                 d.ambiguities.append(issue(item.id, "estimatedMinutes", "请补充预计用时。"))
-            if not existing and not any(
-                (
-                    f.autoPlan,
-                    f.deadlineAt,
-                    f.earliestStartAt,
-                    f.executionWindows,
-                    any(p.deadlineAt or p.earliestStartAt or p.executionWindows for p in f.steps),
-                )
-            ):
-                item.pendingTime = facts(f, s, reference, images)
+            if not existing:
+                hint = facts(f, s, reference, images)
+                if not any(
+                    (
+                        f.autoPlan,
+                        f.deadlineAt,
+                        f.earliestStartAt,
+                        f.executionWindows,
+                        any(p.deadlineAt or p.earliestStartAt or p.executionWindows for p in f.steps),
+                    )
+                ):
+                    item.pendingTime = hint
+                elif (
+                    f.autoPlan
+                    and not item.executionWindows
+                    and not item.deadlineAt
+                    and not item.earliestStartAt
+                ):
+                    window = pending_window(hint, zone(s.preferences.timezone))
+                    if window:
+                        item.executionWindows = [window]
     patch_calendar(d, s, found.calendar)
     reconcile_courses(d, s)
+    explicit_windows = [
+        w
+        for f in found.items
+        if f.kind in ("FLEXIBLE", "PROJECT")
+        for w in (f.executionWindows or []) + [u for p in f.steps for u in (p.executionWindows or [])]
+    ]
+    _unlock_explicit_windows(d, s, explicit_windows)
     summarize(d)
     return d
 
@@ -1062,6 +1221,7 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
     d.ambiguities = [q for q in d.ambiguities if q.field != "instruction"]
     original = values(d, "ITEM")
     extras = _extra_entries(d)
+    added_temp_rules: list[AvailabilityRule] = []
     if patch.temporary:
         previous_preferences = d.temporaryPreferences or s.preferences
         scoped = scoped_preferences(
@@ -1070,8 +1230,11 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
         proposed, messages = preferences(previous_preferences, scoped)
         # Models sometimes include an empty optional patch with unrelated field edits.
         if proposed != previous_preferences:
+            added_temp_rules = [r for r in proposed.rules if r not in previous_preferences.rules]
             d.temporaryPreferences = proposed if proposed != s.preferences else None
         d.ambiguities.extend(m for m in messages if m.blocking or not patch.edits)
+    unlocked_windows: list[Interval] = []
+    edited_window_ids: set[str] = set()
     edits = list(patch.edits)
     if patch.batch:
         group = patch.batch
@@ -1224,7 +1387,12 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                 fields.discard("title")
             for field in ("title", "description", "deadlineAt", "earliestStartAt", "executionWindows"):
                 if field in fields and getattr(e, field) is not None:
-                    setattr(target_obj, field, getattr(e, field))
+                    value = getattr(e, field)
+                    if field == "executionWindows":
+                        unlocked_windows.extend(value)
+                        edited_window_ids.add(item.id)
+                        value = _merge_intervals(value)
+                    setattr(target_obj, field, value)
             edit_policy(target_obj.sessionPolicy, e)
             if e.minutes and item.kind in ("FLEXIBLE", "PROJECT"):
                 set_minutes(target_obj, e.minutes, parts if not e.step else None)
@@ -1287,6 +1455,7 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                             r.weeks = updated
                     if term and rules and all(bindable(r, term) for r in rules):
                         fields.add("courseRule")
+                tz = zone(s.preferences.timezone)
                 precise = e.startAt or e.endAt or e.localDate or e.startClock or e.endClock
                 dated_note = item.kind == "FLEXIBLE" and item.pendingTime and not parts and not e.autoPlan
                 if item.kind != "COURSE" and (precise or item.kind == "FIXED" and e.minutes):
@@ -1296,18 +1465,67 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                             item.kind = "FIXED"
                             item.estimatedMinutes = item.remainingMinutes = None
                     else:
-                        from ..dto import Interval
-
-                        check(e.startAt and (e.endAt or item.remainingMinutes), "请补充任务执行时间。")
-                        item.executionWindows = [
-                            Interval(
-                                startAt=e.startAt,
-                                endAt=e.endAt or e.startAt + timedelta(minutes=item.remainingMinutes),
+                        if e.startAt:
+                            if e.endAt:
+                                win = Interval(startAt=e.startAt, endAt=e.endAt)
+                            elif item.remainingMinutes and not e.autoPlan:
+                                win = Interval(
+                                    startAt=e.startAt,
+                                    endAt=e.startAt + timedelta(minutes=item.remainingMinutes),
+                                )
+                            else:
+                                wall = e.startAt.astimezone(tz)
+                                win = pending_window(
+                                    PendingTime(
+                                        localDate=wall.date(),
+                                        startMinute=wall.hour * 60 + wall.minute,
+                                        endMinute=None,
+                                        minutes=None,
+                                        relativeDay=None,
+                                    ),
+                                    tz,
+                                )
+                                check(win, "请补充任务执行时间。")
+                            item.executionWindows = [win]
+                            unlocked_windows.append(win)
+                            edited_window_ids.add(item.id)
+                        else:
+                            base = (
+                                item.pendingTime.model_copy(deep=True)
+                                if item.pendingTime
+                                else PendingTime(
+                                    localDate=None,
+                                    startMinute=None,
+                                    endMinute=None,
+                                    minutes=None,
+                                    relativeDay=None,
+                                )
                             )
-                        ]
+                            if e.localDate:
+                                base.localDate = e.localDate
+                                base.relativeDay = None
+                            elif not base.localDate and len(item.executionWindows or []) == 1:
+                                w0 = item.executionWindows[0]
+                                a0 = w0.startAt.astimezone(tz)
+                                z0 = (w0.endAt - timedelta(seconds=1)).astimezone(tz)
+                                if a0.date() == z0.date():
+                                    base.localDate = a0.date()
+                            if e.startClock:
+                                base.startMinute = minute(e.startClock, None, tz)
+                            if e.endClock:
+                                base.endMinute = minute(e.endClock, None, tz)
+                            if item.pendingTime and not e.autoPlan:
+                                item.pendingTime = base
+                            else:
+                                window = pending_window(base, tz)
+                                check(window, "请补充任务执行时间。")
+                                item.executionWindows = [window]
+                                unlocked_windows.append(window)
+                                edited_window_ids.add(item.id)
             if item.kind in ("FLEXIBLE", "PROJECT"):
+                tz = zone(s.preferences.timezone)
                 if e.autoPlan is False:
-                    item.pendingTime = PendingTime(
+                    item.pendingTime = item.pendingTime or PendingTime(
                         localDate=None, startMinute=None, endMinute=None, minutes=None, relativeDay=None
                     )
                 elif (
@@ -1317,7 +1535,14 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                     or e.executionWindows
                     or (e.startAt and not item.pendingTime)
                 ):
-                    item.pendingTime = None
+                    if (
+                        e.autoPlan
+                        and item.pendingTime
+                        and not (e.executionWindows or e.startAt or e.localDate)
+                    ):
+                        activate_pending(item, tz, s.now.astimezone(tz).date(), e.deadlineAt, e.earliestStartAt)
+                    else:
+                        item.pendingTime = None
             if e.minutes:
                 fields.add("estimatedMinutes")
             d.ambiguities = [
@@ -1333,6 +1558,19 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
                 "请明确需要移除的步骤。",
             )
         apply_step_edits(d, s, original, patch.stepEdits)
+        for se in patch.stepEdits:
+            if not se.executionWindows:
+                continue
+            merged_step = _merge_intervals(se.executionWindows)
+            unlocked_windows.extend(merged_step)
+            if 1 <= se.index <= len(original):
+                parent = original[se.index - 1]
+                if parent.executionWindows:
+                    parent.executionWindows = _merge_intervals(list(parent.executionWindows) + merged_step)
+                    edited_window_ids.add(parent.id)
+                for st in values(d, "STEP"):
+                    if st.itemId == parent.id and st.executionWindows:
+                        st.executionWindows = _merge_intervals(st.executionWindows)
     if patch.additions:
         check(
             not original
@@ -1350,6 +1588,8 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
         d.autoEstimateItemIds = (d.autoEstimateItemIds or []) + (extra.autoEstimateItemIds or [])
     patch_calendar(d, s, patch.calendar)
     reconcile_courses(d, s)
+    _unlock_explicit_windows(d, s, unlocked_windows)
+    _sync_temp_available_to_windows(d, s, added_temp_rules, edited_window_ids)
     allow_partial(d, s, patch.publishedAt)
     d.ambiguities.extend(issue(None, "instruction", q, False) for q in patch.questions)
     if (

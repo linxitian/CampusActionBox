@@ -255,14 +255,19 @@ EXPLICIT_DATE = re.compile(
     r"|\d{1,2}\s*月\s*\d{1,2}\s*[日号]"
     r"|(?<![\d/.-])\d{1,2}/\d{1,2}(?![\d/.-]))"
 )
+BARE_DAY = re.compile(
+    r"(?<![\d月./年\-第栋座])(\d{1,2})\s*[日号](?![楼室门厅线桌位座排组班批号])"
+)
 TEACHING_WEEK = re.compile(r"第\s*(?:\d{1,2}|[一二三四五六七八九十两]+)\s*(?:教学)?周")
 
 
 def _explicit_dates(text: str, anchor: date | int) -> set[date]:
     """Never interpret a full date a second time using the current year."""
     found: set[date] = set()
+    spans: list[tuple[int, int]] = []
     year = anchor if isinstance(anchor, int) else anchor.year
     for m in EXPLICIT_DATE.finditer(text):
+        spans.append(m.span())
         fields = [int(x) for x in re.findall(r"\d+", m[0])]
         if len(fields) == 3:
             y, month, day = fields
@@ -280,6 +285,25 @@ def _explicit_dates(text: str, anchor: date | int) -> set[date]:
             found.add(date(y, month, day))
         except ValueError:
             pass
+    if isinstance(anchor, date):
+        for m in BARE_DAY.finditer(text):
+            if any(a <= m.start() < b for a, b in spans):
+                continue
+            day = int(m[1])
+            if not 1 <= day <= 31:
+                continue
+            before = text[max(0, m.start() - 4) : m.start()]
+            y, month = anchor.year, anchor.month
+            if re.search(r"下个?月", before):
+                y, month = (y + 1, 1) if month == 12 else (y, month + 1)
+            elif re.search(r"上个?月", before):
+                y, month = (y - 1, 12) if month == 1 else (y, month - 1)
+            elif not re.search(r"本|这个?月", before) and day < anchor.day:
+                y, month = (y + 1, 1) if month == 12 else (y, month + 1)
+            try:
+                found.add(date(y, month, day))
+            except ValueError:
+                pass
     return found
 
 
@@ -291,10 +315,12 @@ _DAY_TOKEN = re.compile(
 
 def date_clause(text: str, title: str, kind: str) -> str:
     """Choose the clause for this action when the provider quotes the entire notice."""
-    if len(_DAY_TOKEN.findall(text)) + len(EXPLICIT_DATE.findall(text)) < 2:
+    if len(_DAY_TOKEN.findall(text)) + len(EXPLICIT_DATE.findall(text)) + len(BARE_DAY.findall(text)) < 2:
         return text
     clauses = [
-        c for c in re.split(r"[，,。！？；;\n]", text) if _DAY_TOKEN.search(c) or EXPLICIT_DATE.search(c)
+        c
+        for c in re.split(r"[，,。！？；;\n]", text)
+        if _DAY_TOKEN.search(c) or EXPLICIT_DATE.search(c) or BARE_DAY.search(c)
     ]
     name = normalized(title)
     matching = [c for c in clauses if name and name in normalized(c)]

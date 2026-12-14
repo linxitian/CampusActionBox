@@ -1,7 +1,7 @@
 import { Model, uuid, action } from './Model'
 import { snapshot, copy, DraftRecord, State, Action } from '../domain/State'
-import { Draft, PlanRequest, Item, Ambiguity } from '../domain/Contracts'
-import { isManual, onlyUntimed, repeatSource, confirmDraft, changedTargets, previewRequest, draftItems, DiffRow } from '../domain/Draft'
+import { Draft, PlanRequest, Item, Ambiguity, DraftOperation, UpsertItem, UpsertStep } from '../domain/Contracts'
+import { isManual, onlyUntimed, repeatSource, confirmDraft, changedTargets, previewRequest, draftItems, draftSteps, DiffRow } from '../domain/Draft'
 import { devicePlan } from '../data/Device'
 import { improve, solveChecked, Solution } from '../domain/Horizon'
 import { validatePlan } from '../domain/Planner'
@@ -9,7 +9,8 @@ import { requireRule } from '../domain/Rules'
 import { capturePreview, needsReviewFor, savedRows, canResumeWithoutPrompt, revisedInput, nonempty, priorPreview, fingerprint, unusedImages } from '../domain/SavedDrafts'
 import { autoSteps } from '../domain/AutoSteps'
 import { workingDraft, participate, workItems, remember, threadKey, planSummary } from '../domain/Dialogue'
-import { pendingItems, textDraft, upgradePreview } from '../domain/Pending'
+import { activatePending, needsTextParse, pendingItems, sourceTextOf, textDraft, upgradePreview } from '../domain/Pending'
+import { localInput } from '../domain/Views'
 import { calibrate } from '../domain/Calibration'
 import { ImportStage, ImportStageId, stageLabel } from '../domain/ImportProgress'
 
@@ -323,11 +324,15 @@ export class ImportFlow {
     finally {if(generation===this.generation)this.busy=''}
   }
 
-  async supplement(id:string=''):Promise<void> {
-    if (this.busy)return
-    const items=id?this.vm.schedule.items.filter(i=>i.id===id && ['PENDING','IN_PROGRESS'].includes(i.status)):
-      pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending)
-    if (!items.length)return
+  async supplement(target:string|string[]=''):Promise<boolean> {
+    if (this.busy)return false
+    const picked=Array.isArray(target)?new Set<string>(target):undefined
+    const items=picked
+      ? this.vm.schedule.items.filter(i=>picked.has(i.id) && ['PENDING','IN_PROGRESS'].includes(i.status) && !this.vm.data.deleted[i.id])
+      : target
+        ? this.vm.schedule.items.filter(i=>i.id===target && ['PENDING','IN_PROGRESS'].includes(i.status) && !this.vm.data.deleted[i.id])
+        : pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending)
+    if (!items.length)return false
     try {
       await this.save()
       this.load()
@@ -339,7 +344,8 @@ export class ImportFlow {
       // Merely reading a saved item should not create another draft.
       await this.accept(d,false,false)
       this.vm.go('preview')
-    } catch(e) {this.vm.failure(e as Error)}
+      return true
+    } catch(e) {this.vm.failure(e as Error); return false}
     finally {this.busy=''}
   }
 
@@ -419,12 +425,25 @@ export class ImportFlow {
     this.record.manualPlan=true
     this.busy='核对可用时间'
     try {
+      const now=Date.now()
       const items=workItems(this.vm.data).filter(i=>(!focus || i.id===focus) && (!i.pendingTime || include.includes(i.id)))
       requireRule(items.length>0,'请先选择需要规划的任务')
-      const d=workingDraft(this.vm.data,items,uuid(),true,include,focus)
+      const rawIds=items.filter(i=>include.includes(i.id) && needsTextParse(i)).map(i=>i.id)
+      const d=workingDraft(this.vm.data,items,uuid(),true,include.filter(id=>!rawIds.includes(id)),focus,now)
+      let n=0
+      if (rawIds.length) {
+        this.busy='正在结合原文理解任务'
+        for (const id of rawIds) {
+          const target=draftItems(d).find(v=>v.id===id)
+          if (!target) continue
+          const added=await this.understandRawItem(d,target)
+          if (added===null) activatePending(target,this.vm.zone,now)
+          else n+=added
+        }
+      }
       this.busy='正在拆解任务和估时'
-      const n=await this.breakdown(d)
-      for(const i of draftItems(d))if(!i.estimatedMinutes)participate(i,this.vm.schedule.preferences.preferredSessionMinutes)
+      n+=await this.breakdown(d)
+      for(const i of draftItems(d))if(!i.estimatedMinutes)participate(i,this.vm.schedule.preferences,now)
       this.busy='正在规划各步时间'
       await this.propose(d)
       d.conversation=(d.conversation ?? []).concat([{user:focus?'只规划「'+items[0].title+'」':'结合我的日程规划未来的时间',
@@ -461,23 +480,77 @@ export class ImportFlow {
     return autoSteps(s,d,(i:Item)=>this.vm.client.breakdown(i,s.preferences,uuid()),Date.now(),ids)
   }
 
+  private async understandRawItem(d:Draft,i:Item):Promise<number|null> {
+    const raw=sourceTextOf(i).slice(0,1500)
+    if (!raw || !needsTextParse(i)) return null
+    const itemOp=d.operations.find(o=>o.op==='UPSERT_ITEM' && (o as UpsertItem).value.id===i.id) as UpsertItem|undefined
+    if (!itemOp) return null
+    const existingSteps=draftSteps(d,i.id)
+    const stepOps:DraftOperation[]=d.operations.filter(o=>o.op==='UPSERT_STEP' && (o as UpsertStep).value.itemId===i.id)
+    const stepIds=new Set<string>(existingSteps.map(x=>x.id))
+    const req=snapshot(this.vm.data,Date.now())
+    const single:Draft={
+      id:d.id,baseRevision:req.revision,draftRevision:d.draftRevision,
+      operations:[copy(itemOp),...copy(stepOps)],
+      dependencies:copy(d.dependencies.filter(e=>stepIds.has(e.predecessorId) && stepIds.has(e.successorId))),
+      dependencyReplaceItemIds:existingSteps.length?[i.id]:[],ambiguities:[],plan:null,summary:d.summary
+    }
+    const refNote=this.record.referenceAt && !this.record.supplement?
+      '（通知发布时间：'+localInput(this.record.referenceAt,this.vm.zone)+'）':''
+    const prompt='结合原文中的日期、时间段、截止时间、地点、预计用时和关联课程等信息补全第 1 项并自动规划'+refNote+'：'+raw
+    try {
+      const requestId=uuid()
+      const refined=await this.vm.client.refine(single,req,prompt,requestId)
+      if (refined.id!==single.id || refined.draftRevision!==single.draftRevision+1 || refined.replyOnly) return null
+      const ri=draftItems(refined).find(v=>v.id===i.id)
+      if (!ri || !['FLEXIBLE','PROJECT'].includes(ri.kind) || ri.pendingTime) return null
+      itemOp.value=copy(ri)
+      let added=0
+      const newStepOps=refined.operations.filter(o=>o.op==='UPSERT_STEP' && (o as UpsertStep).value.itemId===i.id) as UpsertStep[]
+      if (!existingSteps.length && newStepOps.length) {
+        const addedIds=new Set<string>(newStepOps.map(o=>o.value.id))
+        for (const op of newStepOps) d.operations.push(copy(op))
+        d.dependencies=d.dependencies.concat(copy(refined.dependencies.filter(e=>addedIds.has(e.predecessorId) && addedIds.has(e.successorId))))
+        if (!d.dependencyReplaceItemIds.includes(i.id)) d.dependencyReplaceItemIds.push(i.id)
+        added=newStepOps.length
+      }
+      return added
+    } catch (_) {
+      return null
+    }
+  }
+
   async planItem(id:string):Promise<void> {
     if(!this.draft || this.busy)return
     const d=copy(this.draft)
     const i=draftItems(d).find(v=>v.id===id)
     if(!i || !['FLEXIBLE','PROJECT'].includes(i.kind))return
-    this.busy='正在拆解步骤和估时'
+    const now=Date.now()
+    const rawPending=needsTextParse(i)
+    this.busy=rawPending?'正在理解原文并规划':'正在拆解步骤和估时'
     this.error=''
     try {
-      if(i.pendingTime)i.pendingTime=null
-      const n=await this.breakdown(d,[id])
-      participate(i,this.vm.schedule.preferences.preferredSessionMinutes)
+      let n=0
+      if (rawPending) {
+        const added=await this.understandRawItem(d,i)
+        if (added===null) {
+          activatePending(i,this.vm.zone,now)
+          n=await this.breakdown(d,[id])
+        } else {
+          n=added || await this.breakdown(d,[id])
+        }
+      } else {
+        activatePending(i,this.vm.zone,now)
+        n=await this.breakdown(d,[id])
+      }
+      const target=draftItems(d).find(v=>v.id===id) ?? i
+      participate(target,this.vm.schedule.preferences,now)
       d.draftRevision++
       d.baseRevision=this.vm.schedule.revision
       this.busy='正在规划各步时间'
       await this.propose(d)
-      const reply=(n?'已将「'+i.title+'」拆为 '+n+' 步。':'按现有工作量安排。')+planSummary(d.plan)
-      d.conversation=(d.conversation ?? []).concat([{user:'自动规划「'+i.title+'」',assistant:reply}]).slice(-12)
+      const reply=(n?'已将「'+target.title+'」拆为 '+n+' 步。':'按现有工作量安排。')+planSummary(d.plan)
+      d.conversation=(d.conversation ?? []).concat([{user:'自动规划「'+target.title+'」',assistant:reply}]).slice(-12)
       await this.accept(d,true)
     } catch(e) {this.error=(e as Error).message}
     finally {this.busy=''}

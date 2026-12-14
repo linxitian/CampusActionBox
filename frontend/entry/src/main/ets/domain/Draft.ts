@@ -1,5 +1,5 @@
 import type {
-  Item, Step, Block, CourseRule, Draft, DraftOperation, DeleteDraftObject, UpsertItem, UpsertBlock,
+  AvailabilityRule, Item, Step, Block, CourseRule, Draft, DraftOperation, DeleteDraftObject, UpsertItem, UpsertBlock,
   UpsertStep, UpsertCourseRule, UpsertCourseException, PlanRequest
 } from './Contracts'
 import { snapshot, copy } from './State'
@@ -10,7 +10,9 @@ import { applyCalendar, bindSemester, toSemester } from './Pending'
 import { cancel, removeStep } from './Lifecycle'
 import { requireRule, assertDomain, pruneCourseExceptions } from './Rules'
 import { applyPlan, validatePlan } from './Planner'
-import { ms, iso, live, occupied } from './Time'
+import { merge, subtract } from './Availability'
+import type { Span } from './Availability'
+import { at, dateKey, inDay, ms, iso, live, MINUTE, occupied, weekday } from './Time'
 
 export function draftItems(d:Draft):Item[] {
   return d.operations.filter(x=>x.op==='UPSERT_ITEM').map(x=>(x as UpsertItem).value)
@@ -226,6 +228,56 @@ export function repeatSource(state:State,hash:string):boolean {
     Object.keys(state.sourceIds).some(id=>state.sourceIds[id]===src.id && !state.deleted[id]))
 }
 
+function preserveUsedDayOverrides(proposed:State,d:Draft):void {
+  if (!d.temporaryPreferences || !d.plan?.operations.length) return
+  const pref=proposed.schedule.preferences,zone=pref.timezone
+  const movedIds=new Set<string>()
+  for (const op of d.plan.operations) {
+    if ('block' in op) movedIds.add(op.block.id)
+    else if ('startAt' in op) movedIds.add(op.blockId)
+  }
+  const byDay=new Map<string,Span[]>()
+  for (const b of proposed.schedule.blocks) {
+    if (!movedIds.has(b.id) || b.status!=='ACTIVE') continue
+    const a=ms(b.startAt),z=ms(b.endAt)
+    if (a>=z) continue
+    const day=dateKey(a,zone)
+    const list=byDay.get(day) ?? []
+    list.push({start:a,end:z})
+    byDay.set(day,list)
+  }
+  for (const [day,spans] of byDay.entries()) {
+    const dayStart=at(day,0,zone),dayEnd=at(inDay(day,1),0,zone)
+    const rules=pref.rules.filter(r=>r.weekday===weekday(day) || r.localDate===day)
+    const pick=(kind:string,dated:boolean):Span[]=>rules
+      .filter(r=>r.kind===kind && (dated?r.localDate===day:r.localDate===null))
+      .map(r=>({start:at(day,r.startMinute,zone),end:at(day,r.endMinute,zone)}))
+    const permanent=subtract(merge(subtract(pick('AVAILABLE',false),pick('PROTECTED',false)).concat(pick('AVAILABLE',true))),pick('PROTECTED',true))
+    const missing=subtract(merge(spans),permanent)
+    if (!missing.length) continue
+    const combined=merge(pick('AVAILABLE',true).concat(missing))
+    pref.rules=pref.rules.filter(r=>!(r.localDate===day && r.kind==='AVAILABLE')).concat(
+      combined.map(r=>({
+        weekday:null,localDate:day,
+        startMinute:Math.max(0,Math.floor((r.start-dayStart)/MINUTE)),
+        endMinute:r.end>=dayEnd?1440:Math.min(1440,Math.ceil((r.end-dayStart)/MINUTE)),
+        kind:'AVAILABLE',weight:100,reason:'本次延长时段'
+      }))
+    )
+    const nextRules:AvailabilityRule[]=[]
+    for (const r of pref.rules) {
+      if (r.localDate===day && r.kind==='PROTECTED') {
+        const left=subtract([{start:at(day,r.startMinute,zone),end:at(day,r.endMinute,zone)}],missing)
+        for (const s of left) {
+          nextRules.push({...r,startMinute:Math.floor((s.start-dayStart)/MINUTE),
+            endMinute:s.end>=dayEnd?1440:Math.ceil((s.end-dayStart)/MINUTE)})
+        }
+      } else nextRules.push(r)
+    }
+    pref.rules=nextRules
+  }
+}
+
 export function confirmDraft(state:State,action:Action,record:DraftRecord):void {
   const d=record.draft
   requireRule(d && action.draftId===record.id && action.draftVersion===record.version &&
@@ -245,6 +297,7 @@ export function confirmDraft(state:State,action:Action,record:DraftRecord):void 
   } else if(d.plan) {
     const req=previewRequest(state,d,action.at,d.plan.requestId)
     applyPlan(proposed,req,d.plan,action.at)
+    preserveUsedDayOverrides(proposed,d)
     state.lastPlan=d.plan
     action.plan=d.plan
   }

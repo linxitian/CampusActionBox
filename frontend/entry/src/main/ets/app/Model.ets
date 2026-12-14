@@ -17,7 +17,7 @@ import { Repository, Mutation } from '../data/Repository'
 import { Action, Change, DraftRecord, State, emptyState } from '../domain/State'
 import { Item, Block, Snapshot } from '../domain/Contracts'
 import { repairAfterCommand } from '../domain/Planner'
-import { activeEvent, finish, reopen, cancel } from '../domain/Lifecycle'
+import { activeEvent, finish, reopen, cancel, cancelMany } from '../domain/Lifecycle'
 import { followToday, configureZone, dateKey, ms, inDay, at, calendar } from '../domain/Time'
 import { inbox, hasUnreadAlert } from '../domain/Inbox'
 import { parts, totals, Totals, DayView, dayView, taskList } from '../domain/Views'
@@ -69,6 +69,7 @@ export class Model {
   @Trace quickStart: number = 0
   @Trace quickEnd: number = 0
   guardPreferenceBack?:()=>boolean
+  guardUntimedBack?:()=>boolean
   @Trace showSearch:boolean=false
   @Trace search: string = ''
   @Trace filter: number = 0
@@ -457,5 +458,33 @@ export class Model {
           if (ok) {this.showQuick=false;this.path.clear()}
         })
       })
+  }
+
+  removeMany(ids:string[],remove:boolean,done?:()=>void):void {
+    const seen=new Set<string>()
+    const targets:Item[]=[]
+    for (const id of ids) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      const i=this.item(id)
+      if (!i || (remove && this.data.deleted[id]) || (!remove && !['PENDING','IN_PROGRESS'].includes(i.status))) continue
+      targets.push(i)
+    }
+    if (!targets.length) return
+    const one=targets.length===1
+    const title=one?(remove?'删除「'+targets[0].title+'」？':'取消「'+targets[0].title+'」？'):
+      (remove?'删除选中的 '+targets.length+' 项日程？':'取消选中的 '+targets.length+' 项安排？')
+    const message=one?'今后的执行时段和相关提醒将一并移除。完成记录仍会保留。':
+      '所选日程今后的执行时段和相关提醒将一并移除。完成记录仍会保留。'
+    const button=one?(remove?'删除':'取消安排'):(remove?'删除 '+targets.length+' 项':'取消 '+targets.length+' 项')
+    const label=one?(remove?'已删除事项':'已取消安排'):
+      (remove?'已删除 '+targets.length+' 项日程':'已取消 '+targets.length+' 项安排')
+    const targetIds=targets.map((i:Item)=>i.id)
+    this.confirm(title,message,button,()=>{
+      const a=action(this.data,remove?'DELETE':'CANCEL',label,one?targetIds[0]:'')
+      this.commit(a,(state:State)=>{cancelMany(state,targetIds,a.at,remove)}).then((ok:boolean)=>{
+        if (ok && done) done()
+      })
+    })
   }
 }

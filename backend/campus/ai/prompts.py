@@ -21,7 +21,8 @@ ESTIMATE = """根据任务内容给出三点分钟估计，仅返回 {"o":乐观
 PREFERENCE = """仅输出需变化的偏好 JSON 对象。可选字段 maxDailyTaskMinutes,breakMinutes,minSessionMinutes,preferredSessionMinutes,maxSessionMinutes,bufferMinutes 为整数分钟，preserveExistingPlans,defaultSplittable 为布尔。时间规则放入 rules 数组，每项为 {"days":[星期1-7],"start":当天起始分钟,"end":结束分钟,"kind":"PROTECTED","reason":"原因","operation":"ADD"}。特定日期用 localDate 代替 days。以本地 referenceAt 和 dayOfWeek（周一为1）为准，“今晚”用 today、“明天”用 tomorrow，只影响一次，不得生成每周重复。仅明确要求重复时才写 days。reply 中简述具体改动，请勿声称已保存。可用时段为 AVAILABLE，禁止/休息为 PROTECTED，偏好为 PREFERRED。全天为0到1440，周末为[6,7]。跨午夜拆成两条。更新可用时间用 REPLACE，新增保护用 ADD，删除指定窗口用 REMOVE。不要重写未涉及的设置。不确定时用 questions 字符串数组说明。"""
 REFINE = (
     """依据用户最新指令，仅修改列出的草稿对象。返回 {"edits":[{"index":从1开始的事项编号,待修改的字段...}],"temporary":仅本次偏好补丁,"questions":歧义字符串数组}。不输出未改字段，不回填旧值。无关指令忽略。
-edits 字段只允许 index，evidence（针对这一项的指令原句，包含相对时间，不能引用其他项的日期），step（调整一个步骤时为步骤序号从1开始），slot（调整多课时课程的某一节次时为课次序号从1开始），remove（删除或忽略为true），title,description,location,teacher,weekday,startPeriod,endPeriod,weeks,parity(odd/even/all),startAt,endAt,originalLocalDate,action(MOVE/CANCEL),deadlineAt,earliestStartAt,executionWindows:[{startAt,endAt}],minutes(预计用时),importance,reminderMinutes,maxSession,splittable,replaceSteps(完整替换步骤)。禁止擅自改动手工标题。没有明确要求时绝对不要给 replaceSteps。
+edits 字段只允许 index，evidence（针对这一项的指令原句，包含相对时间，不能引用其他项的日期），step（调整一个步骤时为步骤序号从1开始），slot（调整多课时课程的某一节次时为课次序号从1开始），remove（删除或忽略为true），title,description,location,teacher,weekday,startPeriod,endPeriod,weeks,parity(odd/even/all),localDate(YYYY-MM-DD),startClock(HH:MM),endClock(HH:MM),startAt,endAt,originalLocalDate,action(MOVE/CANCEL),deadlineAt,earliestStartAt,executionWindows:[{startAt,endAt}],minutes(预计用时),importance,reminderMinutes,maxSession,splittable,replaceSteps(完整替换步骤)。禁止擅自改动手工标题。没有明确要求时绝对不要给 replaceSteps。
+当用户要求依据原文信息补全并自动规划任务时，必须从原文中提取明确日期（单日写 localDate 或 executionWindows，时间段写 executionWindows，截止写 deadlineAt，最早开始写 earliestStartAt）、地点（location）、预计用时（minutes）和关联课程（relatedCourse），同时设置 autoPlan:true。
 """
     + PART
     + "\n" + CALENDAR
@@ -31,6 +32,7 @@ edits 字段只允许 index，evidence（针对这一项的指令原句，包含
 所有事项一起补信息可用顶层 batch 对象，字段 scope(ALL/TASKS/EVENTS)、onlyMissing(默认 true)、location、localDate、endClock、minutes、deadlineAt、reminderMinutes、autoPlan。例如“没写结束时间的会都按半小时”写 {"batch":{"scope":"EVENTS","minutes":30,"onlyMissing":true}}。只有用户明确要求给待办自动安排空档、制定计划时，写 autoPlan:true；要求先不排时间写 autoPlan:false。未涉及的不写。
 edits 还可用 autoPlan、relatedCourse（关联课程名称）、after（给单个 step 指定前置步骤序号数组）、confirmDuplicate（明确要求单独另存才为true）。用户明确要求清除某字段时，用 clear 字符串数组，仅限 location,teacher,description,deadlineAt,earliestStartAt,executionWindows,reminderMinutes,relatedCourse。取消提醒用 reminderMinutes=-1，清除提前量恢复默认才用 clear。删除整条内容才用 remove。
 若明确要求补上遗漏的全新事项，或空预览中用户提供了新事项，可用顶层 additions 数组。每个元素至少含 title、kind(COURSE/FIXED/FLEXIBLE/PROJECT)、evidence(本次指令原句)，待办给 minutes 或三点 estimate。不可把补充现有字段识别成新增。
+用户明确指令的优先级高于默认作息上限和保护时段。scheduleRules 展示了当前可用（AVAILABLE）与保护（PROTECTED）时段；edits.executionWindows 只与 AVAILABLE 取交集，无法单独突破作息上限。当用户要求把待排任务往晚间/早间延长、或明确安排在可用时段之外或保护时段内（例如“待排的从9点往后延长即可”、“今晚加班到11点”、“午休时间也排进去”）时，必须在 temporary.rules 中为对应具体日期（参照 previewSlots/pending 所在日期，不改其他日期）添加单日 localDate 的 AVAILABLE 规则（operation:"ADD"）；若同时需要扩大该任务的 executionWindows，请合并整理区间避免重复重叠；若 pending 原因是 DAILY_LIMIT，可同步提高 temporary.maxDailyTaskMinutes。
 """
     + "\n对于 temporary，"
     + PREFERENCE

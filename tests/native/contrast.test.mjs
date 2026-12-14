@@ -15,7 +15,7 @@ for(const mode of ['base','dark'])test(mode+' text and controls preserve contras
   const resource=new URL('../../frontend/entry/src/main/resources/'+mode+'/element/color.json',import.meta.url)
   const colors=Object.fromEntries(JSON.parse(readFileSync(resource,'utf8')).color.map(row=>[row.name,row.value]))
   colors.white='#FFFFFF'
-  const pairs=[['ink','overlay'],['ink','surface'],['ink','tint'],['muted','background'],['muted','surface'],
+  const pairs=[['ink','overlay'],['ink','surface'],['ink','tint'],['text','soft'],['text','tint'],['muted','background'],['muted','surface'],
     ['muted','tint'],['danger_text','surface'],['danger_text','rose'],['white','action_fill'],['toast_action','toast_bg']]
   for(const [text,surface] of pairs){
     const base=pixels(colors[surface],pixels(colors.background))

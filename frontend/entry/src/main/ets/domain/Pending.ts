@@ -1,8 +1,8 @@
-import type { CalendarHint, CourseRule, Draft, Item, PendingCourse, PendingTime, Semester,
+import type { CalendarHint, CourseRule, Draft, Interval, Item, PendingCourse, PendingTime, Semester,
   Snapshot, UpsertCourseRule, UpsertItem, DraftOperation } from './Contracts'
 import type { State } from './State'
 import { copy, newItem } from './State'
-import { dateKey, hm, inDay, live, minuteOf, ms, periodLabel, teachingWeeks } from './Time'
+import { at, dateKey, hm, inDay, iso, live, minuteOf, ms, periodLabel, teachingWeeks, weekday } from './Time'
 import { requireRule } from './Rules'
 
 // Pending sessions retain their IDs when bound, including after restart and backup.
@@ -220,6 +220,177 @@ export function partialDraft(state:State,items:Item[],id:string):Draft {
 
 export function emptyTime():PendingTime {
   return {localDate:null,startMinute:null,endMinute:null,minutes:null,relativeDay:null}
+}
+
+export function pendingWindow(h:PendingTime|null|undefined,zone:string):Interval|null {
+  if (!h?.localDate) return null
+  let startMin=h.startMinute ?? 0
+  let endDay=inDay(h.localDate,1),endMin=0
+  if (h.endMinute!==null && h.endMinute!==undefined) {
+    if (h.startMinute!==null && h.endMinute<h.startMinute) {
+      endDay=inDay(h.localDate,1)
+      endMin=h.endMinute
+    } else if (h.endMinute>startMin) {
+      endDay=h.localDate
+      endMin=h.endMinute
+    } else {
+      startMin=0
+    }
+  }
+  return {startAt:iso(at(h.localDate,startMin,zone)),endAt:iso(at(endDay,endMin,zone))}
+}
+
+export function needsTextParse(i:Item):boolean {
+  const h=i.pendingTime
+  return !!h && !h.localDate && h.startMinute===null && h.endMinute===null && !h.relativeDay &&
+    !i.deadlineAt && !i.earliestStartAt && !i.executionWindows?.length
+}
+
+export function sourceTextOf(i:Item):string {
+  const title=i.title.trim(),desc=i.description.trim()
+  if (desc && title && desc.includes(title)) return desc
+  return [title,desc].filter(Boolean).join('\n')
+}
+
+function validYmd(y:number,m:number,d:number):string|null {
+  if (m<1 || m>12 || d<1 || d>31) return null
+  const dt=new Date(Date.UTC(y,m-1,d))
+  if (dt.getUTCFullYear()!==y || dt.getUTCMonth()!==m-1 || dt.getUTCDate()!==d) return null
+  return String(y).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0')
+}
+
+function explicitDatesInText(raw:string,today:string):string[] {
+  const y0=Number(today.slice(0,4)),m0=Number(today.slice(5,7)),d0=Number(today.slice(8,10))
+  const found=new Set<string>()
+  const spans:Array<[number,number]>=[]
+  const full=/(?:\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|(?<![\d/.-])\d{1,2}\/\d{1,2}(?![\d/.-]))/g
+  let m:RegExpExecArray|null
+  while ((m=full.exec(raw))!==null) {
+    spans.push([m.index,m.index+m[0].length])
+    const nums=(m[0].match(/\d+/g) ?? []).map(Number)
+    let y=y0,mo=0,da=0
+    if (nums.length===3) {y=nums[0];mo=nums[1];da=nums[2]}
+    else {
+      mo=nums[0];da=nums[1]
+      const before=raw.slice(Math.max(0,m.index-4),m.index)
+      if (before.includes('去年')) y--
+      else if (before.includes('明年') || (!before.includes('今年') && m0>=10 && mo<=3)) y++
+    }
+    const isoDay=validYmd(y,mo,da)
+    if (isoDay) found.add(isoDay)
+  }
+  const bare=/(?<![\d月./年\-第栋座])(\d{1,2})\s*[日号](?![楼室门厅线桌位座排组班批号])/g
+  while ((m=bare.exec(raw))!==null) {
+    if (spans.some(s=>m!.index>=s[0] && m!.index<s[1])) continue
+    const da=Number(m[1])
+    const before=raw.slice(Math.max(0,m.index-4),m.index)
+    let y=y0,mo=m0
+    if (/下个?月/.test(before)) {mo===12?(y++,mo=1):mo++}
+    else if (/上个?月/.test(before)) {mo===1?(y--,mo=12):mo--}
+    else if (!/本|这个?月/.test(before) && da<d0) {mo===12?(y++,mo=1):mo++}
+    const isoDay=validYmd(y,mo,da)
+    if (isoDay) found.add(isoDay)
+  }
+  return Array.from(found)
+}
+
+function relativeDayInText(raw:string,today:string):string|null {
+  if (/第\s*(?:\d{1,2}|[一二三四五六七八九十两]+)\s*(?:教学)?周/.test(raw)) return null
+  const tokens=raw.match(/大后天|后天|今天|今晚|今日|明天|明晚|明早|明日|月底|月末|本月结束|(?:\d{1,3}|[一二两三四五六七八九十])天后|(?:本|这|下下?)?(?:周|星期)[一二三四五六日天]/g) ?? []
+  if (new Set(tokens).size!==1) return null
+  const token=tokens[0]
+  if (!token) return null
+  if (token==='大后天') return inDay(today,3)
+  if (token==='后天') return inDay(today,2)
+  if (/明天|明晚|明早|明日/.test(token)) return inDay(today,1)
+  if (/今天|今晚|今日/.test(token)) return today
+  if (/月底|月末|本月结束/.test(token)) {
+    const y=Number(today.slice(0,4)),m=Number(today.slice(5,7))
+    const last=new Date(Date.UTC(y,m,0)).getUTCDate()
+    return validYmd(y,m,last)
+  }
+  const after=token.match(/^(\d{1,3}|[一二两三四五六七八九十])天后$/)
+  if (after) {
+    const v=after[1]
+    const n=/^\d+$/.test(v)?Number(v):v==='两'?2:'零一二三四五六七八九十'.indexOf(v)
+    return n>0?inDay(today,n):null
+  }
+  const wk=token.match(/^(本|这|下|下下)?(?:周|星期)([一二三四五六日天])$/)
+  if (wk) {
+    const target='一二三四五六日'.indexOf(wk[2]==='天'?'日':wk[2])+1
+    let offset=target-weekday(today)
+    if (wk[1]==='下' || wk[1]==='下下') offset+=7*wk[1].length
+    else if (!wk[1] && offset<0) offset+=7
+    return inDay(today,offset)
+  }
+  return null
+}
+
+function clockMinuteOf(period:string,hourText:string,colonMin:string,dianMin:string):number|null {
+  let hour=Number(hourText)
+  const mins=colonMin?Number(colonMin):dianMin==='半'?30:dianMin?Number(dianMin.replace(/\D/g,'')):0
+  if (hour<0 || hour>24 || mins<0 || mins>59) return null
+  if (['下午','晚上','傍晚'].includes(period) && hour>=1 && hour<=11) hour+=12
+  else if (period==='中午' && hour>=1 && hour<=5) hour+=12
+  const total=hour*60+mins
+  return total>=0 && total<=1440?total:null
+}
+
+export interface TextTiming {
+  hint:PendingTime
+  deadline:boolean
+}
+
+export function inferTextTiming(text:string,now:number,zone:string):TextTiming|null {
+  const raw=text.trim()
+  if (!raw) return null
+  const today=dateKey(now,zone)
+  const explicit=explicitDatesInText(raw,today)
+  const day=explicit.length===1?explicit[0]:!explicit.length?relativeDayInText(raw,today):null
+  if (!day) return null
+  let startMin:number|null=null,endMin:number|null=null
+  const range=raw.match(/(上午|早上|早晨|中午|下午|晚上|傍晚)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2}分?)?)\s*[-~—–～至到]\s*(上午|早上|早晨|中午|下午|晚上|傍晚)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2}分?)?)/)
+  if (range) {
+    const p1=range[1] ?? '',p2=range[5] ?? p1
+    startMin=clockMinuteOf(p1,range[2],range[3] ?? '',range[4] ?? '')
+    endMin=clockMinuteOf(p2,range[6],range[7] ?? '',range[8] ?? '')
+    if (startMin!==null && endMin!==null && endMin<=startMin && !range[5] && endMin+720<=1440) endMin+=720
+  } else {
+    const single=/(上午|早上|早晨|中午|下午|晚上|傍晚)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2}分?)?)/g
+    const found:number[]=[]
+    let m:RegExpExecArray|null
+    while ((m=single.exec(raw))!==null) {
+      const v=clockMinuteOf(m[1] ?? '',m[2],m[3] ?? '',m[4] ?? '')
+      if (v!==null) found.push(v)
+    }
+    if (found.length===1) startMin=found[0]
+  }
+  return {
+    hint:{localDate:day,startMinute:startMin===1440?0:startMin,endMinute:endMin===1440?null:endMin,minutes:null,relativeDay:null},
+    deadline:/截止|之前|前交|前提交|前完成|以前|ddl/i.test(raw)
+  }
+}
+
+export function activatePending(i:Item,zone:string,now?:number):void {
+  let h=i.pendingTime
+  if (!h) return
+  let isDeadline=false
+  if (!h.localDate && now && !i.executionWindows?.length && !i.deadlineAt && !i.earliestStartAt) {
+    const inferred=inferTextTiming(sourceTextOf(i),now,zone)
+    if (inferred) {
+      h=inferred.hint
+      isDeadline=inferred.deadline
+    }
+  }
+  if (isDeadline && h.localDate && !i.deadlineAt) {
+    const dueMin=h.endMinute ?? h.startMinute ?? 23*60+59
+    i.deadlineAt=iso(at(h.localDate,Math.min(dueMin,23*60+59),zone))
+  } else if (!i.executionWindows?.length) {
+    const window=pendingWindow(h,zone)
+    if (window) i.executionWindows=[window]
+  }
+  if (!i.estimatedMinutes && h.minutes) i.estimatedMinutes=i.remainingMinutes=h.minutes
+  i.pendingTime=null
 }
 
 export function textDraft(state:State,text:string,id:string,itemId:string,images=0):Draft {

@@ -80,11 +80,13 @@ export function freeDays(s:Snapshot,start:number,end:number,exclude:Set<string>=
   let key=dateKey(start,zone)
   while (key<=last) {
     const rules=p.rules.filter(r=>r.weekday===weekday(key) || r.localDate===key)
-    const ranges=(kind:string):Span[]=>rules.filter(r=>r.kind===kind).map(r=>({
-      start:at(key,r.startMinute,zone),end:at(key,r.endMinute,zone)
-    }))
-    const valid=intersect(ranges('AVAILABLE'),[{start,end}])
-    const windows=subtract(valid,ranges('PROTECTED').concat(busy))
+    const ranges=(kind:string,dated:boolean):Span[]=>rules
+      .filter(r=>r.kind===kind && (dated?r.localDate===key:r.localDate===null))
+      .map(r=>({start:at(key,r.startMinute,zone),end:at(key,r.endMinute,zone)}))
+    const base=subtract(ranges('AVAILABLE',false),ranges('PROTECTED',false))
+    const open=subtract(merge(base.concat(ranges('AVAILABLE',true))),ranges('PROTECTED',true))
+    const valid=intersect(open,[{start,end}])
+    const windows=subtract(valid,busy)
     let used=s.dailyUsage?.find(x=>x.localDate===key)?.minutes ?? 0
     const a=Math.max(start,at(key,0,zone)),b=Math.min(end,at(key,1440,zone))
     for (const booked of all) {

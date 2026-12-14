@@ -7,11 +7,11 @@ import pytest
 
 from campus.ai.drafts import create_draft, initial_request, overlay, refine, refine_context, values
 from campus.ai.partial import allow_partial
-from campus.ai.shapes import Finding, Findings, Parts, Refinement, Three
+from campus.ai.shapes import Finding, Findings, Part, Parts, Refinement, Three
 from campus.boundary import Failure, validator
-from campus.dto import Draft, PlanRequest, Snapshot
+from campus.dto import AvailabilityRule, Draft, PlanRequest, Snapshot
 from campus.scheduler.solver import solve
-from campus.scheduler.timebox import course_blocks, lower
+from campus.scheduler.timebox import course_blocks, lower, zone
 
 
 def empty(plan):
@@ -374,3 +374,379 @@ def test_correct_unused_bell_and_bind_only_other_courses_of_same_term(plan):
             {"calendar": {"periods": [{"periodNo": 1, "start": "08:05", "end": "08:45"}]}},
             "把第一节改到八点零五",
         )
+
+
+def test_auto_plan_preserves_dated_pending_task_window_and_followup_date_edits(plan):
+    s = empty(plan)
+    tz = zone(s.preferences.timezone)
+    s.horizonEnd = datetime.fromisoformat("2026-12-07T09:00:00+08:00")
+    s.preferences.rules = [
+        AvailabilityRule(
+            weekday=day, localDate=None, startMinute=540, endMinute=1260, kind="AVAILABLE", weight=100, reason=""
+        )
+        for day in range(1, 8)
+    ]
+    d = preview(
+        s,
+        [
+            Finding(
+                kind="PROJECT",
+                title="去图书馆学习",
+                evidence="12月2日去图书馆学习",
+                localDate=date(2026, 12, 2),
+                location="图书馆",
+                steps=[
+                    Part(title="确定学习内容与资料", estimate=Three(o=10, m=15, p=20), minutes=15),
+                    Part(
+                        title="到图书馆学习",
+                        estimate=Three(o=90, m=120, p=150),
+                        minutes=120,
+                        after=[1],
+                    ),
+                ],
+            )
+        ],
+    )
+    item = values(d, "ITEM")[0]
+    assert item.pendingTime and item.pendingTime.localDate == date(2026, 12, 2)
+
+    # Turning on autoPlan via chat converts pendingTime.localDate into a day-scoped execution window.
+    planned = patch(d, s, {"edits": [{"index": 1, "autoPlan": True}]}, "帮我自动规划")
+    ready = values(planned, "ITEM")[0]
+    assert ready.pendingTime is None
+    assert len(ready.executionWindows) == 1
+    assert ready.executionWindows[0].startAt.astimezone(tz).date() == date(2026, 12, 2)
+    sol = solve(initial_request(s, planned, "plan-dec2"))
+    assert sol.operations and not sol.unscheduled
+    assert all(o.block.startAt.astimezone(tz).date() == date(2026, 12, 2) for o in sol.operations)
+
+    # Follow-up date-only edit moves the execution window; clock-only edit inherits that date.
+    moved = patch(planned, s, {"edits": [{"index": 1, "localDate": "2026-12-03"}]}, "改到12月3日")
+    moved_item = values(moved, "ITEM")[0]
+    assert moved_item.executionWindows[0].startAt.astimezone(tz).date() == date(2026, 12, 3)
+    clocked = patch(
+        moved,
+        s,
+        {"edits": [{"index": 1, "startClock": "14:00", "endClock": "17:00"}]},
+        "改成下午2点到5点",
+    )
+    win = values(clocked, "ITEM")[0].executionWindows[0]
+    assert win.startAt.astimezone(tz).date() == date(2026, 12, 3)
+    assert (win.startAt.astimezone(tz).hour, win.endAt.astimezone(tz).hour) == (14, 17)
+
+    # Initial import with autoPlan=True also preserves an explicit date instead of drifting to today.
+    direct = preview(
+        s,
+        [
+            Finding(
+                kind="FLEXIBLE",
+                title="图书馆复习",
+                evidence="12月2日图书馆复习，帮我自动规划",
+                localDate=date(2026, 12, 2),
+                minutes=60,
+                autoPlan=True,
+            )
+        ],
+    )
+    direct_item = values(direct, "ITEM")[0]
+    assert direct_item.pendingTime is None and len(direct_item.executionWindows) == 1
+    direct_sol = solve(initial_request(s, direct, "direct-dec2"))
+    assert direct_sol.operations and all(
+        o.block.startAt.astimezone(tz).date() == date(2026, 12, 2) for o in direct_sol.operations
+    )
+
+
+def test_raw_text_auto_plan_extracts_bare_day_and_avoids_building_numbers(plan):
+    from campus.dto import Item, PendingTime, SessionPolicy, UpsertItem
+
+    s = empty(plan)
+    tz = zone(s.preferences.timezone)
+    s.horizonEnd = datetime.fromisoformat("2026-12-07T09:00:00+08:00")
+    s.preferences.rules = [
+        AvailabilityRule(
+            weekday=day, localDate=None, startMinute=540, endMinute=1260, kind="AVAILABLE", weight=100, reason=""
+        )
+        for day in range(1, 8)
+    ]
+
+    def raw_draft(title: str) -> Draft:
+        item = Item(
+            id="raw1",
+            kind="FLEXIBLE",
+            title=title,
+            description="",
+            status="PENDING",
+            location=None,
+            relatedCourseId=None,
+            deadlineAt=None,
+            estimatedMinutes=None,
+            remainingMinutes=None,
+            priority=50,
+            prioritySource="AUTO",
+            importance=50,
+            earliestStartAt=None,
+            executionWindows=[],
+            reminderMinutes=None,
+            sessionPolicy=SessionPolicy(splittable=True, minMinutes=25, preferredMinutes=60, maxMinutes=120),
+            pendingTime=PendingTime(localDate=None, startMinute=None, endMinute=None, minutes=None, relativeDay=None),
+            revision=1,
+        )
+        return Draft(
+            id="raw-d",
+            baseRevision=s.revision,
+            draftRevision=1,
+            operations=[UpsertItem(op="UPSERT_ITEM", value=item, expectedRevision=None)],
+            dependencies=[],
+            dependencyReplaceItemIds=[],
+            ambiguities=[],
+            plan=None,
+            summary="按原内容导入",
+        )
+
+    # Even if the model only returns autoPlan=True without localDate, bare "2号" resolves to Dec 2 (on Nov 30).
+    d1 = patch(
+        raw_draft("2号去图书馆学习"),
+        s,
+        {"edits": [{"index": 1, "location": "图书馆", "minutes": 60, "autoPlan": True}]},
+        "结合原文补全并自动规划：2号去图书馆学习",
+    )
+    i1 = values(d1, "ITEM")[0]
+    assert i1.pendingTime is None and i1.location == "图书馆" and len(i1.executionWindows) == 1
+    assert i1.executionWindows[0].startAt.astimezone(tz).date() == date(2026, 12, 2)
+    sol1 = solve(initial_request(s, d1, "raw-dec2"))
+    assert sol1.operations and all(o.block.startAt.astimezone(tz).date() == date(2026, 12, 2) for o in sol1.operations)
+
+    # Building numbers ("17号楼") must not turn into a date window.
+    d2 = patch(
+        raw_draft("去17号楼拿快递"),
+        s,
+        {"edits": [{"index": 1, "minutes": 30, "autoPlan": True}]},
+        "结合原文补全并自动规划：去17号楼拿快递",
+    )
+    assert values(d2, "ITEM")[0].executionWindows == []
+
+    # Deadline cues ("12月2日之前提交实验报告") become deadlineAt, not a single-day execution window.
+    d3 = patch(
+        raw_draft("12月2日之前提交实验报告"),
+        s,
+        {"edits": [{"index": 1, "minutes": 60, "autoPlan": True}]},
+        "结合原文补全并自动规划：12月2日之前提交实验报告",
+    )
+    i3 = values(d3, "ITEM")[0]
+    assert i3.executionWindows == [] and i3.deadlineAt and i3.deadlineAt.astimezone(tz).date() == date(2026, 12, 2)
+
+    # startAt without endAt and without remainingMinutes on autoPlan becomes a day-start execution window.
+    d4 = patch(
+        raw_draft("2号下午2点去图书馆学习"),
+        s,
+        {"edits": [{"index": 1, "startAt": "2026-12-02T14:00:00+08:00", "autoPlan": True}]},
+        "结合原文补全并自动规划：2号下午2点去图书馆学习",
+    )
+    i4 = values(d4, "ITEM")[0]
+    assert len(i4.executionWindows) == 1 and i4.executionWindows[0].startAt.astimezone(tz).hour == 14
+
+
+def test_refine_auto_plan_breakdown_keeps_realistic_step_total_when_no_explicit_duration(
+    client, monkeypatch, plan
+):
+    from campus.dto import Item, PendingTime, SessionPolicy, UpsertItem
+
+    s = empty(plan)
+    tz = zone(s.preferences.timezone)
+    s.horizonEnd = datetime.fromisoformat("2026-12-07T09:00:00+08:00")
+    s.preferences.rules = [
+        AvailabilityRule(
+            weekday=day, localDate=None, startMinute=540, endMinute=1260, kind="AVAILABLE", weight=100, reason=""
+        )
+        for day in range(1, 8)
+    ]
+    item = Item(
+        id="raw-lib",
+        kind="FLEXIBLE",
+        title="2号去图书馆学习",
+        description="",
+        status="PENDING",
+        location=None,
+        relatedCourseId=None,
+        deadlineAt=None,
+        estimatedMinutes=None,
+        remainingMinutes=None,
+        priority=50,
+        prioritySource="AUTO",
+        importance=50,
+        earliestStartAt=None,
+        executionWindows=[],
+        reminderMinutes=None,
+        sessionPolicy=SessionPolicy(splittable=True, minMinutes=25, preferredMinutes=60, maxMinutes=120),
+        pendingTime=PendingTime(localDate=None, startMinute=None, endMinute=None, minutes=None, relativeDay=None),
+        revision=1,
+    )
+    d = Draft(
+        id="raw-d",
+        baseRevision=s.revision,
+        draftRevision=1,
+        operations=[UpsertItem(op="UPSERT_ITEM", value=item, expectedRevision=None)],
+        dependencies=[],
+        dependencyReplaceItemIds=[],
+        ambiguities=[],
+        plan=None,
+        summary="按原内容导入",
+    )
+
+    async def ask(schema, *args):
+        if schema is Parts:
+            assert args[1]["estimatedMinutes"] is None
+            return Parts(
+                steps=[
+                    Part(title="准备资料", estimate=Three(o=15, m=20, p=25)),
+                    Part(title="图书馆专注学习", estimate=Three(o=90, m=120, p=150), after=[1]),
+                ]
+            )
+        return Refinement.model_validate({"edits": [{"index": 1, "location": "图书馆", "autoPlan": True}]})
+
+    monkeypatch.setattr(client.app.state.model, "ask", ask)
+    r = client.post(
+        "/api/v1/ai/draft/refine",
+        json={
+            "requestId": "refine-raw-total",
+            "draft": d.model_dump(mode="json", exclude_unset=True),
+            "snapshot": s.model_dump(mode="json", exclude_unset=True),
+            "instruction": "结合原文补全并自动规划：2号去图书馆学习",
+        },
+    )
+    assert r.status_code == 200, r.text
+    out = r.json()
+    updated = [op["value"] for op in out["operations"] if op["op"] == "UPSERT_ITEM"][0]
+    assert updated["estimatedMinutes"] == 140
+    assert updated["location"] == "图书馆"
+    assert not any("暂按 30 分钟" in n for n in out.get("notices") or [])
+    blocks = [op["block"] for op in out["plan"]["operations"] if "block" in op]
+    assert blocks and all(
+        datetime.fromisoformat(b["startAt"]).astimezone(tz).date() == date(2026, 12, 2) for b in blocks
+    )
+
+
+def test_explicit_extension_past_default_9pm_cutoff_overrides_availability_and_weekly_protected(plan):
+    from campus.ai import conversation
+    from campus.dto import Interval
+
+    s = empty(plan)
+    tz = zone(s.preferences.timezone)
+    s.horizonEnd = datetime.fromisoformat("2026-12-07T09:00:00+08:00")
+    s.preferences.breakMinutes = 10
+    s.preferences.rules = [
+        r
+        for day in range(1, 8)
+        for r in (
+            AvailabilityRule(
+                weekday=day, localDate=None, startMinute=540, endMinute=1260, kind="AVAILABLE", weight=100, reason=""
+            ),
+            AvailabilityRule(
+                weekday=day, localDate=None, startMinute=1080, endMinute=1140, kind="PROTECTED", weight=100, reason="晚餐"
+            ),
+        )
+    ]
+    d = preview(
+        s,
+        [
+            Finding(
+                kind="PROJECT",
+                title="去图书馆学习",
+                evidence="12月2日晚上去图书馆学习",
+                location="图书馆",
+                executionWindows=[
+                    Interval(
+                        startAt=datetime.fromisoformat("2026-12-02T19:00:00+08:00"),
+                        endAt=datetime.fromisoformat("2026-12-02T21:00:00+08:00"),
+                    )
+                ],
+                steps=[
+                    Part(title="确定学习内容与资料", estimate=Three(o=10, m=13, p=16), minutes=13),
+                    Part(title="到图书馆学习", estimate=Three(o=120, m=149, p=180), minutes=149, after=[1]),
+                ],
+                autoPlan=True,
+            )
+        ],
+    )
+    first_sol = solve(initial_request(s, d, "before-extend"))
+    d.plan = first_sol
+    assert sum(u.remainingMinutes for u in first_sol.unscheduled) > 0
+    ctx = conversation.details(d, s)
+    assert any(r["kind"] == "AVAILABLE" and r["end"] == "21:00" for r in ctx["scheduleRules"])
+    assert any(r["kind"] == "PROTECTED" and r["start"] == "18:00" for r in ctx["scheduleRules"])
+    assert ctx["pending"] and ctx["pending"][0]["step"] == 2
+
+    # Case A: model emits overlapping executionWindows extending to 23:00 without temporary patch.
+    via_window = patch(
+        d,
+        s,
+        {
+            "edits": [
+                {
+                    "index": 1,
+                    "executionWindows": [
+                        {"startAt": "2026-12-02T18:00:00+08:00", "endAt": "2026-12-02T23:00:00+08:00"},
+                        {"startAt": "2026-12-02T21:00:00+08:00", "endAt": "2026-12-02T23:00:00+08:00"},
+                    ],
+                }
+            ]
+        },
+        "待排的从9点往后延长即可",
+    )
+    item_a = values(via_window, "ITEM")[0]
+    # Overlapping executionWindows are merged cleanly into one interval.
+    assert len(item_a.executionWindows) == 1
+    assert via_window.temporaryPreferences is not None
+    sol_a = solve(initial_request(s, via_window, "after-window-extend"))
+    assert sol_a.unscheduled == []
+    assert any(o.block.endAt.astimezone(tz).hour >= 21 for o in sol_a.operations)
+
+    # Case B: model emits only single-date temporary AVAILABLE rule (21:00-23:00) without touching edits.
+    via_temp = patch(
+        d,
+        s,
+        {
+            "temporary": {
+                "rules": [
+                    {
+                        "localDate": "2026-12-02",
+                        "start": 1260,
+                        "end": 1380,
+                        "kind": "AVAILABLE",
+                        "operation": "ADD",
+                    }
+                ]
+            }
+        },
+        "待排的从9点往后延长即可",
+    )
+    item_b = values(via_temp, "ITEM")[0]
+    assert item_b.executionWindows[0].endAt.astimezone(tz).hour == 23
+    sol_b = solve(initial_request(s, via_temp, "after-temp-extend"))
+    assert sol_b.unscheduled == []
+    assert any(o.block.endAt.astimezone(tz).hour >= 21 for o in sol_b.operations)
+
+    # Other days remain untouched: a weekly PROTECTED dinner on Dec 3 is still respected.
+    dec3_item = preview(
+        s,
+        [
+            Finding(
+                kind="FLEXIBLE",
+                title="普通复习",
+                evidence="12月3日复习",
+                localDate=date(2026, 12, 3),
+                minutes=60,
+                autoPlan=True,
+            )
+        ],
+    )
+    assert dec3_item.temporaryPreferences is None
+    sol3 = solve(initial_request(s, dec3_item, "dec3-normal"))
+    assert all(
+        not (
+            o.block.startAt.astimezone(tz).hour == 18
+            or o.block.endAt.astimezone(tz).hour > 21
+            or (o.block.endAt.astimezone(tz).hour == 21 and o.block.endAt.astimezone(tz).minute > 0)
+        )
+        for o in sol3.operations
+    )

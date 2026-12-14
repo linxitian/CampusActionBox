@@ -310,19 +310,25 @@ class Problem:
             a = local(day, 0, self.zone)
             b = local(day, 1440, self.zone)
             rules = [r for r in p.rules if r.localDate == day or r.weekday == day.isoweekday()]
-            available = []
-            forbidden = []
+            weekly_available = []
+            weekly_forbidden = []
+            date_available = []
+            date_forbidden = []
             preferred = []
             for r in rules:
                 left = local(day, r.startMinute, self.zone)
                 right = local(day, r.endMinute, self.zone)
                 if r.kind == "AVAILABLE":
-                    available.append((left, right))
+                    (date_available if r.localDate == day else weekly_available).append((left, right))
                 elif r.kind == "PROTECTED":
-                    forbidden.append((left, right))
+                    (date_forbidden if r.localDate == day else weekly_forbidden).append((left, right))
                 else:
                     preferred.append((left, right, r.weight))
-            free = intersect(subtract(available, forbidden), [(self.start, self.end)])
+            day_free = subtract(
+                merge(subtract(weekly_available, weekly_forbidden) + date_available),
+                date_forbidden,
+            )
+            free = intersect(day_free, [(self.start, self.end)])
             self.days.append(
                 Day(day, a, b, free, preferred, max(0, p.maxDailyTaskMinutes - usage.get(day, 0)))
             )

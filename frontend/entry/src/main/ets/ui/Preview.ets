@@ -10,7 +10,7 @@ import {
 import { onlyUntimed, changeSlot, draftSteps, draftRules, draftBlocks, drop, targetId, cardContent, DiffRow } from '../domain/Draft'
 import { guidanceFor, courseHint, weekHint, timeHint, previewTerms, previewCalendar } from '../domain/Pending'
 import { ms, hm, periodLabel, teachingWeeks } from '../domain/Time'
-import { dateTime, timeLabel, localInput, parseTime, duration, DAYS, reasonText } from '../domain/Views'
+import { dateTime, timeLabel, localInput, parseTime, duration, DAYS, reasonText, windowLabel } from '../domain/Views'
 import {
   BG, CARD, TEXT, SUB, INK, TINT, DANGER, Glyph, IconButton, PageBar, MainButton, SectionTitle,
   MenuLine, Empty, EntryField
@@ -59,8 +59,7 @@ export struct Preview {
       if(related)values.push('关联 '+related.title)
     }
     if (i.earliestStartAt)values.push('最早 '+dateTime(ms(i.earliestStartAt),this.vm.zone))
-    if (i.executionWindows?.length) values.push(i.executionWindows.map(w=>dateTime(ms(w.startAt),this.vm.zone)+'–'+
-      dateTime(ms(w.endAt),this.vm.zone)).join('、'))
+    if (i.executionWindows?.length) values.push(i.executionWindows.map(w=>windowLabel(w,this.vm.zone)).join('、'))
     return values.join('  ·  ')
   }
   courseLabel(r:CourseRule):string {
@@ -288,7 +287,7 @@ export struct Preview {
           .fontSize(14).fontColor(INK).width('100%')
       }
       if (this.viewDraft.temporaryPreferences) {
-        Text('仅用于本次规划，长期偏好保持不变。').fontSize(14).fontColor(INK).width('100%')
+        Text('已按本次要求放宽临时规划条件（仅限所涉单日），每周长期作息保持不变。').fontSize(14).fontColor(INK).width('100%')
       }
       ForEach(this.viewDraft.notices ?? [],(v:string)=>{Text(v).fontSize(13).fontColor(SUB).width('100%')})
       ForEach(this.viewDraft.ambiguities.filter(q=>!this.flow.items.some(i=>i.id===q.targetId)),(q:Ambiguity)=>{this.issue(q)},

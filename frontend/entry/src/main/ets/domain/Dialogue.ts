@@ -1,8 +1,8 @@
-import type { ChatTurn, Draft, Item, UpsertItem, PlanResult } from './Contracts'
+import type { ChatTurn, Draft, Item, Preferences, UpsertItem, PlanResult } from './Contracts'
 import type { State } from './State'
 import { copy } from './State'
 import { live } from './Time'
-import { partialDraft } from './Pending'
+import { activatePending, partialDraft } from './Pending'
 
 export function threadKey(d:Draft):string {
   if (d.planItemId)return 'item:'+d.planItemId
@@ -40,11 +40,11 @@ export function planSummary(plan?:PlanResult|null):string {
 export function workItems(state:State):Item[] {
   return state.schedule.items.filter(i=>live(i.status) && (i.kind==='FLEXIBLE'||i.kind==='PROJECT') && !state.deleted[i.id])
 }
-export function participate(i:Item,preferred:number):void {
-  i.pendingTime=null
-  if (!i.estimatedMinutes)i.estimatedMinutes=i.remainingMinutes=Math.min(30,preferred)
+export function participate(i:Item,p:Preferences,now?:number):void {
+  activatePending(i,p.timezone,now)
+  if (!i.estimatedMinutes)i.estimatedMinutes=i.remainingMinutes=Math.min(30,p.preferredSessionMinutes)
 }
-export function workingDraft(state:State,items:Item[],id:string,whole=false,include:string[]=[],focus=''):Draft {
+export function workingDraft(state:State,items:Item[],id:string,whole=false,include:string[]=[],focus='',now?:number):Draft {
   const d=partialDraft(state,items,id)
   d.wholePlan=whole
   if(focus)d.planItemId=focus
@@ -52,7 +52,7 @@ export function workingDraft(state:State,items:Item[],id:string,whole=false,incl
   for(const o of d.operations)if(o.op==='UPSERT_ITEM') {
     const item=(o as UpsertItem).value
     if (item.pendingTime && ['FLEXIBLE','PROJECT'].includes(item.kind) && include.includes(item.id))
-      item.pendingTime=null
+      activatePending(item,state.schedule.preferences.timezone,now)
   }
   if (whole) d.summary=focus?'任务规划预览':'整体规划预览'
   return d

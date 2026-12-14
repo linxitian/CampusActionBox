@@ -115,6 +115,18 @@ export function cancel(state: State, itemId: string, now: number, remove = false
   endSlots(state.schedule.blocks, itemId, null, now, false)
 }
 
+export function cancelMany(state: State, ids: string[], now: number, remove = false): number {
+  let count = 0
+  for (const id of new Set(ids)) {
+    const item = state.schedule.items.find(i => i.id === id)
+    if (!item || (remove && state.deleted[id]) || (!remove && !live(item.status))) continue
+    cancel(state, id, now, remove)
+    count++
+  }
+  requireRule(count > 0, '所选内容已移除')
+  return count
+}
+
 export function restoreCancelled(state:State,itemId:string):void {
   const item=findItem(state,itemId)
   requireRule(item.status==='CANCELLED' && !state.deleted[itemId],'仅可恢复已取消的事项')
