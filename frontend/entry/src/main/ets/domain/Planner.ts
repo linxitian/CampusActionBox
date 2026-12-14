@@ -203,7 +203,7 @@ function lockLimits(p:Problem):Map<string,number> {
   return limits
 }
 
-function greedy(p:Problem):Allocation {
+function greedy(p:Problem,preserve=p.request.snapshot.preferences.preserveExistingPlans):Allocation {
   const limits=lockLimits(p)
   const data:Allocation=new Map()
   const budgets=p.days.map(d=>d.budget)
@@ -216,7 +216,7 @@ function greedy(p:Problem):Allocation {
     busy.push(padded(r,p.gap))
   }
   for (const u of p.units.values()) {
-    if (!p.request.snapshot.preferences.preserveExistingPlans || !u.mutable || !u.old.length) continue
+    if (!preserve || !u.mutable || !u.old.length) continue
     const prior=u.old.map(span)
     if (prior.some(r=>r.start<ready(p,u,data) || r.end>(limits.get(u.key) ?? Infinity))) continue
     const attempt=new Map(data)
@@ -275,7 +275,17 @@ function greedy(p:Problem):Allocation {
 
 export function offline(request:PlanRequest):PlanResult {
   const p=problem(request)
-  const data=greedy(p)
+  let data=greedy(p)
+  // Preserve valid sessions unless releasing them improves coverage without
+  // sacrificing another unit. The second pass is never applied unvalidated.
+  if(request.snapshot.preferences.preserveExistingPlans && p.movable.length && unscheduled(p,data).length) {
+    const trial=greedy(p,false)
+    try {
+      check(p,trial)
+      const gains=Array.from(p.units.keys()).map(id=>minutes(trial.get(id) ?? [])-minutes(data.get(id) ?? []))
+      if(gains.every(n=>n>=0) && gains.some(n=>n>0))data=trial
+    } catch(_) {}
+  }
   const base={requestId:request.requestId,baseRevision:request.baseRevision}
   try {
     check(p,data)
@@ -330,6 +340,46 @@ export function validatePlan(request:PlanRequest,result:PlanResult):Block[] {
   requireRule(expected.length===result.unscheduled.length && expected.every(x=>result.unscheduled.some(y=>
     x.itemId===y.itemId && x.stepId===y.stepId && x.remainingMinutes===y.remainingMinutes)), '未安排工作量不一致')
   return Array.from(current.values()).filter(b=>touched.has(b.id))
+}
+
+// Reconnecting is not a reason to reshuffle a legal local plan. Compare the
+// actual incumbent in this same horizon/scope, not an unrelated lastPlan.
+export function improvesExisting(request:PlanRequest,result:PlanResult):boolean {
+  const p=problem(request)
+  const prior:Allocation=new Map()
+  const current=new Map(p.movable.map(b=>[b.id,b]))
+  for(const u of p.units.values())if(u.mutable && u.old.length)prior.set(u.key,u.old.map(span))
+  try {check(p,prior)}catch(_){return true}
+  for(const b of validatePlan(request,result)) {
+    if(b.status==='ACTIVE')current.set(b.id,b)
+    else current.delete(b.id)
+  }
+  const next:Allocation=new Map()
+  for(const b of current.values()) {
+    const id=key(b.itemId,b.stepId)
+    next.set(id,(next.get(id) ?? []).concat(span(b)))
+  }
+  let more=false
+  for(const u of p.units.values()) {
+    const old=minutes(prior.get(u.key) ?? [])
+    const value=minutes(next.get(u.key) ?? [])
+    if(value<old)return false
+    if(value>old)more=true
+  }
+  if(more)return true
+  if(request.snapshot.preferences.preserveExistingPlans)return false
+  const zone=request.snapshot.preferences.timezone
+  function quality(data:Allocation):number {
+    let score=0
+    for(const ranges of data.values())for(const r of ranges) {
+      const d=p.days.find(day=>day.date===dateKey(r.start,zone))
+      const pref=d?.preferred.filter(q=>at(d.date,q.startMinute,zone)<=r.start && at(d.date,q.endMinute,zone)>=r.end)
+        .reduce((best,q)=>Math.max(best,q.weight),0) ?? 0
+      score+=pref-150
+    }
+    return score
+  }
+  return quality(next)>quality(prior)
 }
 
 export function applyPlan(state:State,request:PlanRequest,result:PlanResult,now:number):void {
@@ -416,7 +466,11 @@ export function brokenLocks(state:State,now:number):string[] {
     }
     return ids
   }
-  return conflicts(old).length?conflicts(greedy(p)):[]
+  if(!conflicts(old).length)return []
+  const blocked=conflicts(greedy(p))
+  if(!blocked.length || !s.preferences.preserveExistingPlans)return blocked
+  const expanded=conflicts(greedy(p,false))
+  return expanded.length<blocked.length?expanded:blocked
 }
 
 export function repairAfterCommand(before:State,state:State,action:Action):void {

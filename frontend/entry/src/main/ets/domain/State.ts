@@ -24,6 +24,7 @@ export interface Source {
 }
 
 export interface Reminder {
+  historical?:boolean
   id: string
   key: string
   itemId: string
@@ -139,6 +140,7 @@ export interface Change {
 }
 
 export interface Work {
+  localApplied?:boolean
   id: string
   type: string
   revision: number

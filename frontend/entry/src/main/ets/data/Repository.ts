@@ -191,14 +191,18 @@ export class Repository {
     })
   }
 
-  claim(type:string,now:number):Promise<Work[]> {
+  claim(type:string,now:number,resume=false):Promise<Work[]> {
     return this.serial(async()=>{
       const jobs:Work[]=[]
       await this.db.transact(async tx=>{
-        const rows=await tx.rows("SELECT * FROM outbox_events WHERE event_type=? AND ((status='PENDING' AND next_retry_at<=?) OR (status='PROCESSING' AND lease_until<=?)) ORDER BY data_revision LIMIT 128",[type,now,now])
+        const resumeOffline=resume && type==='REPLAN'?
+          " OR (status IN ('PENDING','FAILED') AND last_error_code IN ('LOCAL_APPLIED','OFFLINE'))":''
+        const rows=await tx.rows("SELECT * FROM outbox_events WHERE event_type=? AND ((status='PENDING' AND next_retry_at<=?) OR (status='PROCESSING' AND lease_until<=?)"+
+          resumeOffline+") ORDER BY data_revision LIMIT 128",[type,now,now])
         for (const row of rows) {
           const payload=JSON.parse(String(row.payload_json)) as {reason:string;affected:string[]}
           jobs.push({id:String(row.id),type,revision:Number(row.data_revision),
+            localApplied:['LOCAL_APPLIED','OFFLINE'].includes(String(row.last_error_code)),
             retry:Number(row.retry_count),lease:now+120000,reason:payload.reason,affected:payload.affected})
         }
         if (jobs.length) {
@@ -215,10 +219,12 @@ export class Repository {
     return this.serial(async()=>{
       await this.db.transact(async tx=>{
         for (const j of jobs) {
-          const retry=error?j.retry+1:j.retry
-          const status=!error?'DONE':retry>=5?'FAILED':'PENDING'
+          const waiting=error==='LOCAL_APPLIED'
+          const retry=waiting?0:error?j.retry+1:j.retry
+          const status=!error?'DONE':!waiting && error!=='OFFLINE' && retry>=5?'FAILED':'PENDING'
+          const delay=waiting?60000:Math.min(300000,2000*2**retry)
           await tx.run("UPDATE outbox_events SET status=?,lease_until=NULL,retry_count=?,next_retry_at=?,last_error_code=? WHERE id=? AND status='PROCESSING' AND retry_count=? AND lease_until=?",
-            [status,retry,now+Math.min(300000,2000*2**retry),error || null,j.id,j.retry,j.lease])
+            [status,retry,now+delay,error || null,j.id,j.retry,j.lease])
         }
       })
     })

@@ -247,3 +247,84 @@ test('two consecutively missed plans stop auto-refill across restart until workl
   assert.equal(restored.state.missed.x,undefined)
   assert.equal(restored.state.schedule.blocks.filter(occupied).length,1)
 })
+
+test('an applied local plan survives repeated disconnects and is checked once on reconnection without churn',async()=>{
+  const db=new DB(),repo=await start(db,repairAfterCommand)
+  await repo.command(action('initial'),seed)
+  let clock=now,attempts=0
+  const down=worker(repo,async()=>{attempts++;throw Error('offline')},()=>clock)
+  for(let j=0;j<9;j++){
+    await down.drain()
+    clock+=61000
+  }
+  assert.equal(attempts,9)
+  assert.equal(repo.state.schedule.revision,2)
+  const work=(await db.rows("SELECT * FROM outbox_events WHERE event_type='REPLAN'"))[0]
+  assert.equal(work.status,'PENDING')
+  assert.equal(work.retry_count,0)
+  assert.equal(work.last_error_code,'LOCAL_APPLIED')
+  const original=copy(repo.state.schedule.blocks)
+  const restored=await start(db,repairAfterCommand)
+  let calls=0
+  const up=worker(restored,async req=>{
+    calls++
+    const r=offline(req)
+    r.operations=[{op:'MOVE_BLOCK',blockId:original[0].id,expectedRevision:original[0].revision,
+      startAt:iso(now+2*h),endAt:iso(now+3*h)}]
+    return r
+  },()=>clock)
+  await up.drain(true)
+  await up.drain()
+  assert.equal(calls,1)
+  assert.deepEqual(restored.state.schedule.blocks,original)
+  assert.equal((await db.rows("SELECT * FROM outbox_events WHERE event_type='REPLAN'"))[0].status,'DONE')
+})
+
+test('network recovery fills genuinely missing minutes; real failures remain bounded',async()=>{
+  const db=new DB(),repo=await start(db,repairAfterCommand)
+  await repo.command(action('create'),seed)
+  const [job]=await repo.claim('REPLAN',now)
+  await repo.settle([job],'LOCAL_APPLIED',now)
+  const better=worker(repo,async req=>offline(req))
+  await better.drain(true)
+  assert.equal(repo.state.schedule.blocks.length,1)
+  await repo.command(action('more',repo.state.schedule.revision),state=>{
+    const item=newItem('bad','故障任务','FLEXIBLE',state.schedule.preferences)
+    item.estimatedMinutes=item.remainingMinutes=10
+    state.schedule.items.push(item)
+  })
+  const failure=async()=>{throw Error('unavailable')}
+  let clock=now
+  const broken=new Maintenance(repo,failure,failure,async()=>{},uid,()=>{},()=>clock)
+  for(let i=0;i<6;i++){await broken.drain(); clock+=2*MINUTE}
+  const row=(await db.rows("SELECT * FROM outbox_events WHERE id='more:REPLAN'"))[0]
+  assert.equal(row.status,'FAILED')
+  assert.equal(row.last_error_code,'PLAN_RETRY')
+  assert.equal(row.retry_count,5)
+})
+
+test('broad recovery excludes only the twice-missed task, not every movable task',async()=>{
+  const {improve}=await import('../../frontend/entry/src/main/ets/domain/Horizon.ts')
+  const {emptyState,snapshot}=await import('../../frontend/entry/src/main/ets/domain/State.ts')
+  const state=emptyState(now,'Asia/Shanghai'),s=state.schedule
+  s.preferences.breakMinutes=0
+  for(const id of ['urgent','other','hold']){
+    const i=newItem(id,id,'FLEXIBLE',s.preferences)
+    i.estimatedMinutes=i.remainingMinutes=60
+    i.prioritySource='USER';i.priority=id==='urgent'?100:10
+    if(id==='urgent')i.deadlineAt=iso(now+2*h)
+    else s.blocks.push(newBlock(id+'-b',i,now+(id==='other'?1:2)*h,now+(id==='other'?2:3)*h))
+    s.items.push(i)
+  }
+  const request={snapshot:snapshot(state,now),requestId:'a',baseRevision:0,affectedItemIds:['urgent'],reason:'ITEM_CHANGED'}
+  const result=offline(request)
+  const seen=[]
+  const next=await improve({request,result,fallback:false},async req=>{
+    seen.push(req.affectedItemIds)
+    return offline(req)
+  },async req=>offline(req),uid,()=>true,['hold'])
+  assert.deepEqual(seen,[['urgent','other']])
+  assert.ok(!next.result.operations.some(o=>o.blockId==='hold-b'))
+  assert.equal(next.result.unscheduled.length,0)
+  assert.ok(next.result.operations.some(o=>o.block?.itemId==='urgent'))
+})

@@ -2,7 +2,7 @@ import type { PlanResult, PlanRequest, Snapshot } from './Contracts'
 import type { Action, Work } from './State'
 import { snapshot } from './State'
 import { ms, live, MINUTE, DAY, occupied } from './Time'
-import { applyPlan, brokenLocks } from './Planner'
+import { applyPlan, brokenLocks, improvesExisting } from './Planner'
 import { improve,solveChecked } from './Horizon'
 import { expire } from './Lifecycle'
 import { executionMinutes,remaining } from './Availability'
@@ -15,7 +15,7 @@ function scope(s:Snapshot,events:Work[]):string[] {
   const all=s.items.filter(i=>live(i.status) && !i.pendingTime && ['FLEXIBLE','PROJECT'].includes(i.kind))
   const now=ms(s.now)
   const requested=new Set(events.flatMap(e=>e.affected))
-  const prefs=events.some(x=>x.reason==='PREFERENCE_CHANGED' || x.reason==='MANUAL')
+  const prefs=events.some(x=>x.localApplied || x.reason==='PREFERENCE_CHANGED' || x.reason==='MANUAL')
   return all.filter(i=>prefs || requested.has(i.id) || executionMinutes(s,i.id,now)<remaining(i) ||
     (i.deadlineAt && ms(i.deadlineAt)-now<=DAY && ms(i.deadlineAt)>now &&
       s.blocks.some(b=>b.itemId===i.id && b.mobility==='MOVABLE' && ms(b.endAt)>ms(i.deadlineAt!))))
@@ -66,7 +66,8 @@ export class Maintenance {
       this.replay=false
       const now=this.clock()
       const s=this.db.state.schedule
-      const refresh=!this.lastCheck || now-this.lastCheck>=60000 || now<this.lastCheck
+      const resume=!this.lastCheck
+      const refresh=resume || now-this.lastCheck>=60000 || now<this.lastCheck
       if(refresh) {
         this.lastCheck=now
         if (s.blocks.some(b=>occupied(b) && b.mobility!=='IMMUTABLE' && ms(b.endAt)<=now)) {
@@ -83,12 +84,12 @@ export class Maintenance {
         await this.db.refreshReminders(now)
       }
       await this.reminders(refresh)
-      const jobs=await this.db.claim('REPLAN',now)
+      const jobs=await this.db.claim('REPLAN',now,resume)
       if (jobs.length) {
         let fault=''
         try {
           const pending=await this.plan(jobs)
-          if (pending) fault='OFFLINE'
+          if (pending) fault='LOCAL_APPLIED'
         } catch (_) {
           fault='PLAN_RETRY'
         }
@@ -122,9 +123,10 @@ export class Maintenance {
       const scoped:PlanRequest={requestId:this.uid(),baseRevision:s.revision,reason,snapshot:s,affectedItemIds:ids}
       const first=await solveChecked(scoped,this.online,this.local)
       const {request:req,result,fallback}=await improve(first,this.online,this.local,this.uid,
-        ()=>!this.closed && this.db.state.schedule.revision===s.revision,!Object.values(held).some(n=>n>=2))
+        ()=>!this.closed && this.db.state.schedule.revision===s.revision,Object.keys(held).filter(id=>held[id]>=2))
       if (this.closed) return false
       if (this.db.state.schedule.revision!==s.revision) continue
+      if (events.every(job=>job.localApplied) && !improvesExisting(req,result))return fallback
       if (!result.operations.length && JSON.stringify(result.unscheduled)===
         JSON.stringify(this.db.state.lastPlan?.unscheduled ?? [])) return fallback
       const stamp=this.clock()
@@ -139,6 +141,7 @@ export class Maintenance {
         if (this.db.state.schedule.revision===s.revision && Math.floor(stamp/MINUTE)===Math.floor(now/MINUTE)) throw err
       }
     }
-    return true
+    if(!this.closed)throw Error('日程正在更新，稍后重试')
+    return false
   }
 }

@@ -121,11 +121,13 @@ export async function loadState(db: Connection, now: number): Promise<State> {
     completedAt:Number(r.completed_at),revokedAt:nullable(r.revoked_at),actualMinutes:nullable(r.actual_minutes),originalEndAt:nullable(r.original_end_at)
   }))
   state.reminders = (await db.rows('SELECT * FROM reminders ORDER BY rowid')).map((r): Reminder => {
-    const content = JSON.parse(str(r.payload_json)) as {title:string;message:string}
-    return {id:str(r.id),key:str(r.logical_key),itemId:str(r.item_id),blockId:maybe(r.block_id),
+    const content = JSON.parse(str(r.payload_json)) as {title:string;message:string;historical?:boolean}
+    const reminder:Reminder={id:str(r.id),key:str(r.logical_key),itemId:str(r.item_id),blockId:maybe(r.block_id),
       occurrence:maybe(r.occurrence_id),purpose:str(r.purpose),at:Number(r.trigger_at),
       desired:str(r.desired_state),actual:str(r.actual_state),systemId:nullable(r.system_reminder_id),
       revision:Number(r.revision),readAt:nullable(r.read_at),title:content.title ?? '',message:content.message ?? ''}
+    if(content.historical)reminder.historical=true
+    return reminder
   })
   const history = await db.rows("SELECT result_json FROM plan_runs WHERE state='APPLIED' ORDER BY applied_revision DESC LIMIT 1")
   if (history.length) state.lastPlan = JSON.parse(str(history[0].result_json)) as PlanResult
@@ -193,7 +195,7 @@ function project(state: State): Table[] {
     table('reminders',state.reminders.map(r => ({id:r.id,logical_key:r.key,item_id:r.itemId,block_id:r.blockId,
       occurrence_id:r.occurrence,purpose:r.purpose,trigger_at:r.at,desired_state:r.desired,actual_state:r.actual,
       system_reminder_id:r.systemId === null ? null : String(r.systemId),revision:r.revision,read_at:r.readAt,
-      payload_json:JSON.stringify({title:r.title,message:r.message})})),['id'],false,true),
+      payload_json:JSON.stringify({title:r.title,message:r.message,historical:r.historical})})),['id'],false,true),
     table('app_metadata',[{key:'messages',value:JSON.stringify(state.messages)},
       {key:'ai_threads',value:JSON.stringify(state.threads ?? [])},
       {key:'pending_calendars',value:JSON.stringify(s.pendingCalendars ?? [])},

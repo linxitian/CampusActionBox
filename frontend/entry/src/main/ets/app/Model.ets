@@ -189,7 +189,9 @@ export class Model {
     try {
       this.notifications=await this.provider.enabled()
       this.systemReminders=await this.provider.reconcile(this.repo)
-      this.notificationNote=this.notifications?'系统已登记 '+this.systemReminders+' 条':'未授权，使用应用内提醒'
+      const pending=this.repo.state.reminders.filter(r=>r.desired==='SCHEDULED' && r.at>Date.now()).length
+      this.notificationNote=this.notifications?'系统已登记 '+this.systemReminders+' 条'+
+        (pending>this.systemReminders?'，其余保留在应用内并按时间补位':''):'未授权，使用应用内提醒'
     } catch (e) {
       this.notificationNote='系统提醒暂不可用，使用应用内提醒'
       throw e as Error

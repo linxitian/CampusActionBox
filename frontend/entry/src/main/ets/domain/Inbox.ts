@@ -1,6 +1,7 @@
 import type { State, Change, DraftRecord } from './State'
 import { live, ms, DAY, calendar, hm, minuteOf } from './Time'
 import { parseDelta } from './Changes'
+import { pendingItems, guidanceFor } from './Pending'
 import { reasonText } from './Views'
 
 export interface Notice {
@@ -24,14 +25,19 @@ export function inbox(state:State,drafts:DraftRecord[],changes:Change[],now:numb
     out.push({id,title,detail,at,priority:high,read:read.has(id)||seen,dest,target,slot})
   }
   for(const r of state.reminders) {
-    if(r.desired==='CANCELLED' || r.at<now-2*DAY)continue
+    if((r.desired==='CANCELLED' && !r.historical) || r.at<now-2*DAY || state.deleted[r.itemId])continue
     const i=items.get(r.itemId)
-    if(!i || !live(i.status))continue
+    if(!i || !live(i.status) && !(r.historical && i.status==='COMPLETED'))continue
     const block=blocks.get(r.blockId ?? r.occurrence ?? '')
     const time=block ? hm(minuteOf(ms(block.startAt),state.schedule.preferences.timezone))+' 开始' : ''
     const message=block?r.message.replace('即将开始',time):r.message
     put('r:'+r.id+':'+r.revision,r.title,message,r.at,r.purpose==='DEADLINE',
       'detail',i.id,r.blockId ?? r.occurrence ?? '',r.readAt!==null)
+  }
+  for(const i of pendingItems(state.schedule,state.options.hiddenPending)) {
+    const guide=guidanceFor(state.schedule,i)
+    const stamp=state.sources.find(v=>v.id===state.sourceIds[i.id])?.time ?? ms(state.schedule.now)
+    put('pending:'+i.id+':'+i.revision,i.title,'信息待定 · '+guide.missing,Math.min(stamp,now),false,'detail',i.id)
   }
   const checks=new Map<string,Change>()
   for (const c of changes) {
@@ -55,7 +61,7 @@ export function inbox(state:State,drafts:DraftRecord[],changes:Change[],now:numb
       put('late:'+i.id+':'+i.deadlineAt,i.title,'截止时间已过，请更新进度或截止日期',ms(i.deadlineAt),true,'detail',i.id)
   }
   for (const b of state.schedule.blocks.filter(b=>b.status==='BLOCKED')) {
-    put('lock:'+b.id+':'+b.revision,items.get(b.itemId)?.title ?? '锁定时段','与已有安排重叠，请手动调整',
+    put('lock:'+b.id+':'+b.revision,items.get(b.itemId)?.title ?? '锁定时段','锁定时间与其他安排或前置步骤冲突，请核对',
         ms(b.startAt),true,'detail',b.itemId,b.id)
   }
   for (const d of drafts) {

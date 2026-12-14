@@ -21,7 +21,6 @@ export async function devicePlan(req:PlanRequest):Promise<PlanResult> {
 }
 
 export class DeviceReminders implements ReminderPort {
-  private retryAt:number=0
   private context:common.UIAbilityContext
   constructor(context:common.UIAbilityContext) {this.context=context}
 
@@ -30,7 +29,6 @@ export class DeviceReminders implements ReminderPort {
   }
 
   async requestPermission():Promise<void> {
-    this.retryAt=0
     if (!await this.enabled()) await notificationManager.requestEnableNotification(this.context)
   }
 
@@ -59,13 +57,7 @@ export class DeviceReminders implements ReminderPort {
       wantAgent:{pkgName:this.context.abilityInfo.bundleName,abilityName:'EntryAbility',parameters:params},
       ringDuration:0,snoozeTimes:0,tapDismissed:true
     }
-    if (Date.now()<this.retryAt) throw Error('系统提醒服务暂不可用')
-    try {
-      return await agent.publishReminder(request)
-    } catch (e) {
-      this.retryAt=Date.now()+15*60000
-      throw e as Error
-    }
+    return await agent.publishReminder(request)
   }
 
   async remove(handle:number):Promise<void> {await agent.cancelReminder(handle)}

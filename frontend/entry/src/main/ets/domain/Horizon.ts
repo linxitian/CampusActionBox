@@ -53,7 +53,7 @@ export function betterCoverage(base:PlanResult,next:PlanResult):boolean {
 // One focused solve first. A broader result is only usable if it improves at least
 // one incomplete unit and never creates or worsens another deficit.
 export async function improve(first:Solution,online:Solver,local:Solver,uid:()=>string,
-  current:()=>boolean=()=>true,allowBroader=true):Promise<Solution> {
+  current:()=>boolean=()=>true,excluded:string[]=[]):Promise<Solution> {
   let best=first
   const s=first.request.snapshot
   const remaining=first.result.unscheduled.filter(r=>r.remainingMinutes>0 &&
@@ -62,12 +62,13 @@ export async function improve(first:Solution,online:Solver,local:Solver,uid:()=>
   const candidates:PlanRequest[]=[]
   const broader=first.request.affectedItemIds.length && s.blocks.some(b=>b.status==='ACTIVE' &&
     b.mobility==='MOVABLE' && ms(b.startAt)>=ms(s.now) && ms(b.endAt)<=ms(s.horizonEnd) &&
-    !first.request.affectedItemIds.includes(b.itemId))
-  if (broader && allowBroader) {
+    !first.request.affectedItemIds.includes(b.itemId) && !excluded.includes(b.itemId))
+  if (broader) {
     const req=copy(first.request)
     req.requestId=uid()
-    req.affectedItemIds=[]
-    candidates.push(req)
+    req.affectedItemIds=excluded.length?s.items.filter(i=>live(i.status) && !i.pendingTime &&
+      ['FLEXIBLE','PROJECT'].includes(i.kind) && !excluded.includes(i.id)).map(i=>i.id):[]
+    if(!excluded.length || req.affectedItemIds.length)candidates.push(req)
   }
   if (remaining.some(r=>canExtend(first.request,r))) {
     const req=copy(first.request)
