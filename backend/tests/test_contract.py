@@ -93,3 +93,23 @@ def test_production_expiry(monkeypatch):
     monkeypatch.setenv("ACCESS_TOKEN_EXPIRES_AT", "2030-04-01T09:00:00+08:00")
     monkeypatch.setenv("CAB_ENV", "production")
     assert Config.load().require_expiry and Config.load().token_expiration is not None
+
+
+def test_rate_before_auth_has_bounded_peer_state_and_independent_budget():
+    from campus.boundary import Guard
+
+    config = Config(token="t", requests_per_minute=2)
+    with TestClient(create_app(config)) as c:
+        for i in range(30):
+            assert (
+                c.get("/api/v1/capabilities", headers={"X-Forwarded-For": f"192.0.2.{i}"}).status_code
+                == 401
+            )
+        assert c.get("/api/v1/capabilities").status_code == 429
+        assert c.get("/api/v1/health").status_code == 200
+    guard = Guard(create_app(config), config)
+    for n in range(1100):
+        guard.check_source({"client": (str(n), 0)}, 10)
+    assert len(guard.sources) == 1024
+    guard.check_source({"client": ("1099", 0)}, 70)
+    assert guard.sources["1099"] == (70, 1)

@@ -152,7 +152,7 @@ def result_text(d: Draft, previous: Draft | None = None, reply: str | None = Non
         elif not parts:
             parts.append("这次没有修改日程。")
     elif d.wholePlan:
-        parts.append("已结合课表、固定安排和作息核对未来日程。")
+        parts.append("已结合课表、已确定的安排和作息核对未来日程。")
     else:
         parts.append(f"已整理 {len(items)} 项日程。" if items else d.summary)
         if steps:

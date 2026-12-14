@@ -166,7 +166,7 @@ class Problem:
                     and b.stepId is None
                     and b.status == "ACTIVE"
                     and (i.kind == "COURSE") == (b.source == "COURSE"),
-                    "课程和固定安排必须保持原位。",
+                    "课程和已确定的安排应保持原位。",
                 )
                 immutable.append((lower(b.startAt) - self.buffer, upper(b.endAt) + self.buffer))
                 continue

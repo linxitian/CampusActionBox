@@ -318,6 +318,7 @@ export interface PreferenceRequest {
   text: string
   current: Preferences
   conversation?: Array<ChatTurn>
+  referenceAt?: string
 }
 
 export interface PreferenceResult {

@@ -357,7 +357,9 @@ def test_explicit_date_and_teaching_week_not_overridden_by_weekday(plan):
         endAt=datetime.fromisoformat("2026-12-15T16:00:00+08:00"),
     )
     d3 = create_draft(Findings(items=[confirmed_relative]), s, None, True)
-    assert [o.value for o in d3.operations if o.op == "UPSERT_BLOCK"][0].startAt.date().isoformat() == "2026-12-15"
+    assert [o.value for o in d3.operations if o.op == "UPSERT_BLOCK"][
+        0
+    ].startAt.date().isoformat() == "2026-12-15"
 
 
 def test_multislot_course_merge_relation_and_targeted_refine(plan):
@@ -500,7 +502,9 @@ def test_refine_course_exception_cancellation_and_pending_course_change(plan):
     )
     dc = create_draft(Findings(items=[cancel_item]), s, None, False)
     ctx_c = refine_context(dc, s)
-    assert len(ctx_c) == 1 and ctx_c[0]["entryType"] == "CANCEL_ITEM" and ctx_c[0]["title"] == target.title
+    assert (
+        len(ctx_c) == 1 and ctx_c[0]["entryType"] == "CANCEL_ITEM" and ctx_c[0]["title"] == target.title
+    )
     kept = refine(dc, s, Refinement(edits=[Edit(index=1, remove=True)]), "保留这项任务，不要取消")
     assert kept.operations == []
 
@@ -572,7 +576,9 @@ def test_import_analyze_ndjson_real_stages_and_errors(monkeypatch, client, plan)
     assert frames[-1]["draft"]["plan"] is not None
 
     # No actionable items: PLANNING stage is genuinely skipped rather than faked.
-    empty_resp = client.post(base, json=data | {"text": "早上好", "requestId": "stream-2"}, headers=ndjson)
+    empty_resp = client.post(
+        base, json=data | {"text": "早上好", "requestId": "stream-2"}, headers=ndjson
+    )
     assert empty_resp.status_code == 200
     empty_frames = [json.loads(line) for line in empty_resp.text.splitlines() if line.strip()]
     assert [f["stage"] for f in empty_frames if f["type"] == "stage"] == [
@@ -608,3 +614,11 @@ def test_import_analyze_ndjson_real_stages_and_errors(monkeypatch, client, plan)
     assert crash_frames[-1]["type"] == "error"
     assert crash_frames[-1]["error"]["code"] == "INTERNAL"
     assert "secret" not in crash_frames[-1]["error"]["message"]
+    from campus.boundary import SPEC
+    from jsonschema import Draft202012Validator
+
+    content = SPEC["paths"]["/ai/import/analyze"]["post"]["responses"]["200"]["content"]
+    frame_spec = content["application/x-ndjson"]["x-ndjson-frame-schema"]
+    check = Draft202012Validator(dict(frame_spec, components=SPEC["components"]))
+    for frame in frames + empty_frames + err_frames + crash_frames:
+        check.validate(frame)

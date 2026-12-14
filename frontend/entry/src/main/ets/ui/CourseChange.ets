@@ -54,7 +54,7 @@ export struct CourseChange {
         Column({space:16}) {
           Text(this.vm.item(this.form.course)?.title || '').fontSize(22).fontColor(TEXT).fontWeight(FontWeight.Bold).width('100%')
           Column({space:13}) {
-            EntryField({label:'原上课日期',value:this.form.original,hint:'年-月-日',
+            EntryField({picker:'date',label:'原上课日期',value:this.form.original,hint:'年-月-日',
               change:(s:string)=>this.update((v:ChangeForm)=>{v.original=s.trim()})})
             Select(this.options.map((r:CourseRule):SelectOption=>{return {value:this.describe(r)}}))
               .value(this.current()).width('100%').height(48).enabled(!!this.options.length).accessibilityText('选择上课节次')
@@ -68,9 +68,9 @@ export struct CourseChange {
           }.padding(16).backgroundColor(CARD).borderRadius(18)
           if(this.form.action==='MOVE') {
             Column({space:14}) {
-              EntryField({label:'调至',hint:'年-月-日 时:分',value:this.form.start,
+              EntryField({picker:'stamp',label:'调至',hint:'年-月-日 时:分',value:this.form.start,
                 change:(s:string)=>this.update((v:ChangeForm)=>{v.start=s})})
-              EntryField({label:'结束',hint:'年-月-日 时:分',value:this.form.end,
+              EntryField({picker:'stamp',label:'结束',hint:'年-月-日 时:分',value:this.form.end,
                 change:(s:string)=>this.update((v:ChangeForm)=>{v.end=s})})
               EntryField({label:'上课地点',value:this.form.place,hint:'留空沿用原教室',
                 change:(s:string)=>this.update((v:ChangeForm)=>{v.place=s})})

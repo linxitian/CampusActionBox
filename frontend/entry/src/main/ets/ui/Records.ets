@@ -200,7 +200,7 @@ export struct Plan {
         Text('AI 自动规划').fontSize(18).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1)
         Text((this.readyCount+this.included.length)+' 项参与').fontSize(13).fontColor(INK)
       }.width('100%')
-      Text('自动拆解任务并估时，保留已有步骤。按先后顺序避开上课、休息和固定安排，先预览再应用。')
+      Text('自动拆解任务并估时，保留已有步骤。按先后顺序避开课程、休息和已确定的安排，先预览再应用。')
         .fontColor(SUB).fontSize(14).lineHeight(21).width('100%')
       if (this.options.length) {
         Row() {

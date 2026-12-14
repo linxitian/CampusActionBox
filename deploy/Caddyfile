@@ -3,12 +3,15 @@
         -Server
         X-Content-Type-Options nosniff
         Cache-Control no-store
+        Strict-Transport-Security "max-age=31536000"
     }
     handle /api/v1/* {
         request_body {
             max_size 56MB
         }
-        reverse_proxy api:8000
+        reverse_proxy api:8000 {
+            flush_interval -1
+        }
     }
     handle {
         respond 404

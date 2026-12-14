@@ -1,5 +1,6 @@
 import { Model } from '../app/Model'
 import { Item } from '../domain/Contracts'
+import { pad } from '../domain/Time'
 
 export const BG:Resource=$r('app.color.background')
 export const CARD:Resource=$r('app.color.surface')
@@ -209,10 +210,55 @@ export struct EntryField {
   @Param numeric:boolean=false
   @Param secret:boolean=false
   @Param multiline:boolean=false
+  @Param picker:string=''
   @Event change:(v:string)=>void=()=>{}
+  stamp(date:Date,clock:boolean):string {
+    const day=date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())
+    return clock?day+' '+pad(date.getHours())+':'+pad(date.getMinutes()):day
+  }
+  pick():void {
+    const ui=this.getUIContext()
+    ui.getFocusController().clearFocus()
+    const stamp=this.value.trim().replace(' ','T')
+    const parsed=new Date(stamp.length===10?stamp+'T12:00:00':stamp)
+    const selected=Number.isFinite(parsed.getTime())?parsed:new Date()
+    const match=this.value.match(/^(\d{1,2})[:：](\d\d)$/)
+    if(match)selected.setHours(Number(match[1]),Number(match[2]),0,0)
+    if(this.picker==='clock' || this.picker==='periods') {
+      ui.showTimePickerDialog({selected:selected,useMilitaryTime:true,onAccept:(v:TimePickerResult)=>{
+        const left=pad(v.hour)+':'+pad(v.minute)
+        if(this.picker==='clock') {this.change(left);return}
+        const end=new Date()
+        end.setHours(v.hour,v.minute+45,0,0)
+        setTimeout(()=>ui.showTimePickerDialog({selected:end,useMilitaryTime:true,onAccept:(z:TimePickerResult)=>{
+          this.change([this.value.trim(),left+'-'+pad(z.hour)+':'+pad(z.minute)].filter(Boolean).join('\n'))
+        }}),280)
+      }})
+      return
+    }
+    ui.showDatePickerDialog({selected:selected,showTime:this.picker!=='date',useMilitaryTime:true,
+      onDateAccept:(v:Date)=>{
+        const left=this.stamp(v,this.picker!=='date')
+        if(this.picker!=='windows') {this.change(left);return}
+        setTimeout(()=>ui.showDatePickerDialog({selected:new Date(v.getTime()+3600000),showTime:true,
+          useMilitaryTime:true,onDateAccept:(end:Date)=>{
+            this.change([this.value.trim(),left+' ~ '+this.stamp(end,true)].filter(Boolean).join('\n'))
+          }}),280)
+      }})
+  }
   build() {
     Column({space:6}) {
-      Text(this.label).fontSize(13).fontColor(SUB).fontWeight(FontWeight.Medium)
+      Row({space:4}) {
+        Text(this.label).fontSize(13).fontColor(SUB).fontWeight(FontWeight.Medium).layoutWeight(1)
+        if(this.picker) {
+          Button({type:ButtonType.Normal}) {
+            Glyph({icon:this.picker==='clock' || this.picker==='periods'?$r('app.media.ic_clock'):$r('app.media.ic_calendar'),
+              tint:INK,px:18})
+          }.height(32).width(44).borderRadius(10).backgroundColor(TINT)
+            .responseRegion({x:-2,y:-12,width:48,height:48})
+            .accessibilityText('选择'+this.label).onClick(()=>this.pick())
+        }
+      }.width('100%')
       if (this.multiline) {
         TextArea({text:this.value,placeholder:this.hint}).fontSize(16).fontColor(TEXT).backgroundColor(SOFT)
           .borderRadius(13).padding(13).height(116).onChange((s:string)=>this.change(s))

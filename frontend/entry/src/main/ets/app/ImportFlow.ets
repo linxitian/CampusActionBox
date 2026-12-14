@@ -1,7 +1,7 @@
 import { Model, uuid, action } from './Model'
 import { snapshot, copy, DraftRecord, State, Action } from '../domain/State'
 import { Draft, PlanRequest, Item, Ambiguity } from '../domain/Contracts'
-import { isManual, onlyUntimed, repeatSource, confirmDraft, previewRequest, draftItems, previewRows, DiffRow } from '../domain/Draft'
+import { isManual, onlyUntimed, repeatSource, confirmDraft, changedTargets, previewRequest, draftItems, previewRows, DiffRow } from '../domain/Draft'
 import { devicePlan } from '../data/Device'
 import { improve, solveChecked, Solution } from '../domain/Horizon'
 import { validatePlan } from '../domain/Planner'
@@ -370,18 +370,13 @@ export class ImportFlow {
       const req=snapshot(this.vm.data,Date.now())
       const id=uuid()
       this.setStage('RECOGNIZING','正在识别')
-      let d=await this.vm.client.analyze(this.record,req,id,(s:ImportStage)=>{
+      const d=await this.vm.client.analyze(this.record,req,id,(s:ImportStage)=>{
         if (generation!==this.generation || s.id==='DONE') return
         this.setStage(s.id,s.label)
       })
       if (generation!==this.generation) return
       requireRule(d.baseRevision===req.revision && (!d.plan || d.plan.requestId===id),'识别版本不匹配，请重试')
-      const asSource=!d.operations.length && !d.ambiguities.some(q=>!!q.courseChange)
-      if(asSource) {
-        const original=textDraft(this.vm.data,this.record.text,d.id,uuid(),this.record.images.length)
-        original.notices=['未识别到具体安排，已按原内容保留。'].concat(original.notices ?? [])
-        d=original
-      }
+      // A greeting or unrecognized image is not a task until the user opts in.
       upgradePreview(this.vm.data,d,uuid)
       const calibrated=calibrate(this.vm.data,d)
       if (!onlyUntimed(d) && (calibrated || (!d.plan && d.operations.length && !d.ambiguities.some(a=>a.blocking)))) {
@@ -392,7 +387,7 @@ export class ImportFlow {
       const next=copy(this.record)
       next.hash=hash
       next.repeatedSource=repeatSource(this.vm.data,hash)
-      next.keepSourceImage=asSource && !!next.images.length
+      next.keepSourceImage=false
       this.record=next
       await this.accept(d,false)
       this.changed=updated && !calibrated && d.baseRevision!==req.revision
@@ -431,7 +426,7 @@ export class ImportFlow {
       this.busy='正在规划各步时间'
       await this.propose(d)
       d.conversation=(d.conversation ?? []).concat([{user:'结合我的日程规划未来的时间',
-        assistant:(n?'已拆出 '+n+' 个步骤。':'')+planSummary(d.plan)+' 固定时间、课程和已锁定时段保持不变。'}]).slice(-12)
+        assistant:(n?'已拆出 '+n+' 个步骤。':'')+planSummary(d.plan)+' 已确定的安排、课程和锁定时段保持不变。'}]).slice(-12)
       await this.accept(d,false)
       this.vm.go('preview')
       if(instruction.trim()) {
@@ -522,8 +517,7 @@ export class ImportFlow {
       await this.review(d,true)
       this.changed=d.baseRevision!==req.revision
       if (generation!==this.generation) return
-      this.highlights=d.operations.filter((o,j)=>JSON.stringify(o)!==JSON.stringify(old.operations[j]))
-        .map((o)=>JSON.stringify(o))
+      this.highlights=changedTargets(old,d)
       await this.accept(d,true)
       this.instruction=''
     } catch (e) {this.error=(e as Error).message || '未能调整，原预览仍保留'}
@@ -616,7 +610,6 @@ export class ImportFlow {
       const ok=await this.vm.commit(a,(state:State,cmd:Action)=>confirmDraft(state,cmd,record),false)
       if (!ok) return
       this.vm.path.clear()
-      this.vm.select(0)
       this.vm.notify(pending?'已保存，'+pending+' 项信息待定，补全后可完整生效。':a.description,
         a.id,pending?'untimed':a.id)
       this.load()

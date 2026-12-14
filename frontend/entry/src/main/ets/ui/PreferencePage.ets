@@ -1,10 +1,12 @@
+import { ImportFlow } from '../app/ImportFlow'
+import { setDraftCalendar } from '../domain/Pending'
 import { Chat } from './Chat'
 import { recall, remember } from '../domain/Dialogue'
 import { Model, action, uuid } from '../app/Model'
 import { State, copy, preferences } from '../domain/State'
-import { AvailabilityRule,Ambiguity,ChatTurn,CalendarHint,Preferences,PreferenceResult, Semester } from '../domain/Contracts'
-import { compactRules,ruleFields,applyWindow,applyPrefs,descriptionOf,WindowFields,RuleGroup,
-  saveTerm,semester,periodText } from '../domain/Settings'
+import { Draft,AvailabilityRule,Ambiguity,ChatTurn,CalendarHint,Preferences,PreferenceResult, Semester } from '../domain/Contracts'
+import { compactRules,ruleFields,applyWindow,applyPrefs,preferenceChanges,WindowFields,RuleGroup,
+  saveTerm,semester,periodText,calendarInput } from '../domain/Settings'
 import { DAYS } from '../domain/Views'
 import { numberField } from '../domain/Editor'
 import {
@@ -15,6 +17,7 @@ import {
 @ComponentV2
 export struct TermPage {
   @Require @Param vm:Model
+  @Param flow:ImportFlow|undefined=undefined
   @Local sid:string=''
   @Local label:string=''
   @Local date:string=''
@@ -26,7 +29,11 @@ export struct TermPage {
   aboutToAppear():void {
     const terms=this.vm.schedule.semesters
     const partial=this.vm.schedule.pendingCalendars
-    this.setTerm(partial?.length===1?partial[0]:terms.find(t=>t.id===this.vm.data.options.termId) ?? terms[0])
+    const current=terms.find(t=>t.id===this.vm.data.options.termId) ?? terms[0]
+    if(this.flow) {
+      const owner=this.flow.items.flatMap(i=>i.pendingCourses ?? []).find(r=>!!r.semesterId)?.semesterId
+      this.setTerm(this.flow.draft?.calendar ?? terms.find(t=>t.id===owner) ?? partial?.find(t=>t.id===owner) ?? current)
+    } else this.setTerm(partial?.length===1?partial[0]:current)
     this.base=this.vm.schedule.revision
   }
   setTerm(t?:Semester|CalendarHint):void {
@@ -39,6 +46,12 @@ export struct TermPage {
   }
   async save():Promise<void> {
     try {
+      if(this.flow) {
+        const hint=calendarInput(this.sid,this.label,this.date,this.count,this.periods,this.vm.zone)
+        if (await this.flow.modify((d:Draft)=>setDraftCalendar(d,hint)))this.vm.back()
+        else this.error=this.flow.error
+        return
+      }
       const term=semester(this.sid,this.label,this.date,this.count,this.periods,this.vm.zone)
       const a=action(this.vm.data,'SEMESTER','已更新学期与节次',term.id,'COURSE_CHANGED')
       a.base=this.base
@@ -48,34 +61,35 @@ export struct TermPage {
   }
   build() {
     Column() {
-      PageBar({vm:this.vm,title:'学期与节次',actionText:this.vm.schedule.semesters.length?'新学期':'',action:()=>this.setTerm()})
+      PageBar({vm:this.vm,title:this.flow?'编辑本次学期':'学期与节次',actionText:!this.flow && this.vm.schedule.semesters.length?'新学期':'',action:()=>this.setTerm()})
       Scroll() {
         Column({space:16}) {
-          if (this.vm.schedule.semesters.length) {
+          if(this.flow) {
+            Text('只修改这份预览。暂时不确定的信息可以留空，确认导入后才会保存。').fontColor(INK).fontSize(14).width('100%')
+          } else if (this.vm.schedule.semesters.length) {
             Select(this.vm.schedule.semesters.map((t:Semester):SelectOption=>{return {value:t.name}}))
               .value(this.vm.schedule.semesters.find(t=>t.id===this.sid)?.name || '添加学期')
               .onSelect((index:number)=>this.setTerm(this.vm.schedule.semesters[index])).width('100%')
           }
           Column({space:14}) {
             EntryField({label:'学期名称',value:this.label,hint:'例如 秋季学期',change:(v:string)=>{this.label=v}})
-            EntryField({label:'第一教学周的周一',value:this.date,hint:'年-月-日',change:(v:string)=>{this.date=v}})
+            EntryField({picker:'date',label:'第一教学周的周一',value:this.date,hint:'年-月-日',change:(v:string)=>{this.date=v}})
             EntryField({label:'教学周总数',value:this.count,hint:'1 至 53',numeric:true,change:(v:string)=>{this.count=v}})
           }.width('100%').padding(16).borderRadius(18).backgroundColor(CARD)
           Column({space:10}) {
-            if(this.vm.schedule.items.some(i=>i.pendingCourses?.length)) {
+            if(!this.flow && this.vm.schedule.items.some(i=>i.pendingCourses?.length)) {
               Text('保存后会为能够对应到这个学期的课次补全时间。').fontSize(14).fontColor(INK).width('100%')
             }
             Text('每日节次').fontSize(18).fontWeight(FontWeight.Bold).fontColor(TEXT).width('100%')
             Text('依次输入学校的实际时间，每行代表一节。课程的起止节次会引用这里的时间。')
               .fontSize(14).fontColor(SUB).lineHeight(21).width('100%')
-            TextArea({text:this.periods,placeholder:'例如\n08:00-08:45\n08:55-09:40'})
-              .fontSize(16).height(185).backgroundColor(BG).fontColor(TEXT).padding(14).borderRadius(14)
-              .onChange((v:string)=>{this.periods=v})
+            EntryField({label:'节次时间（每行一节）',value:this.periods,picker:'periods',multiline:true,
+              hint:'例如 08:00-08:45',change:(v:string)=>{this.periods=v}})
           }.padding(16).borderRadius(18).backgroundColor(CARD)
         }.width('100%').padding({left:20,right:20,bottom:20})
       }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
       if (this.error) { Text(this.error).fontSize(14).fontColor(DANGER).width('90%') }
-      MainButton({label:'保存学期',press:()=>this.save()}).padding({left:20,right:20,top:8,bottom:12})
+      MainButton({label:this.flow?'更新预览':'保存学期',loading:!!this.flow?.busy,press:()=>this.save()}).padding({left:20,right:20,top:8,bottom:12})
     }.width('100%').height('100%').backgroundColor(BG)
   }
 }
@@ -101,15 +115,40 @@ export struct PreferencePage {
   @Local min:string=''
   @Local ideal:string=''
   @Local max:string=''
-  @Local base:number=-1
   @Local advanced:boolean=false
+  @Local adopted:boolean=false
+  @Local previewLines:string[]=[]
+  private scroll:Scroller=new Scroller()
+  private initial:string=''
+  private initialSchedule:string=''
+  private activePage:boolean=true
+  private guard:()=>boolean=()=>this.confirmLeave()
+
+  fingerprint():string {
+    return JSON.stringify([this.pref,this.disabledRules,this.daily,this.pause,this.buffer,this.min,this.ideal,this.max])
+  }
+
+  confirmLeave():boolean {
+    if (this.showEdit) {this.showEdit=false;return true}
+    if (!this.parsing && !this.result && this.initial===this.fingerprint())return false
+    this.vm.confirm('放弃未保存的作息调整？','离开后，本次修改和未采用的建议将丢失。','放弃修改',()=>this.vm.back())
+    return true
+  }
+
+  aboutToDisappear():void {
+    this.activePage=false
+    if(this.vm.guardPreferenceBack===this.guard)this.vm.guardPreferenceBack=undefined
+  }
 
   aboutToAppear():void {
     this.fill(copy(this.vm.schedule.preferences))
     this.turns=recall(this.vm.data,'preferences')
     this.disabledRules=copy(this.vm.data.options.disabledRules ?? [])
-    this.base=this.vm.schedule.revision
     this.advanced=this.focus==='study'
+    this.initial=this.fingerprint()
+    this.initialSchedule=JSON.stringify([this.vm.schedule.preferences,this.vm.data.options.disabledRules ?? []])
+    this.activePage=true
+    this.vm.guardPreferenceBack=this.guard
   }
 
   fill(p:Preferences):void {
@@ -135,17 +174,27 @@ export struct PreferencePage {
 
   async parse():Promise<void> {
     if(this.parsing || !this.text.trim())return
+    this.getUIContext().getFocusController().clearFocus()
     this.parsing=true
     this.error=''
     try {
-      const r=await this.vm.client.parse(this.text,this.result?.proposed ?? this.preferred(),uuid(),this.turns)
-      this.result=r
+      const manual=this.preferred()
+      const r=await this.vm.client.parse(this.text,this.result?.proposed ?? manual,uuid(),this.turns)
+      if(!this.activePage)return
+      this.previewLines=preferenceChanges(manual,r.proposed)
+      this.result=this.previewLines.length || r.ambiguities.length?r:undefined
       this.turns=r.conversation ?? []
       this.showTurns=true
       this.text=''
     }
     catch(e){this.error=(e as Error).message}
-    finally {this.parsing=false}
+    finally {
+      this.parsing=false
+      if(this.activePage) {
+        this.getUIContext().getFocusController().clearFocus()
+        this.scroll.scrollEdge(Edge.Top)
+      }
+    }
   }
 
   async save():Promise<void> {
@@ -153,7 +202,10 @@ export struct PreferencePage {
       if(this.result) throw Error('请先采用或取消 AI 建议')
       const prefs=this.preferred()
       const a=action(this.vm.data,'PREFERENCES','已更新作息和规划偏好','','PREFERENCE_CHANGED')
-      a.base=this.base
+      // Background replanning may advance the revision without touching the preferences.
+      if(this.initialSchedule!==JSON.stringify([this.vm.schedule.preferences,this.vm.data.options.disabledRules ?? []])) {
+        throw Error('其他操作已更新作息，请重新打开后核对')
+      }
       if (await this.vm.commit(a,(state:State)=>{
         applyPrefs(state,prefs)
         state.options.disabledRules=copy(this.disabledRules)
@@ -201,9 +253,9 @@ export struct PreferencePage {
           EntryField({label:'名称',value:this.selected.label,hint:'例如 早餐、午休、晚自习、睡眠',
             change:(v:string)=>this.update((f:WindowFields)=>{f.label=v})})
           Row({space:10}) {
-            EntryField({label:'开始时间',value:this.selected.from,hint:'08:00',
+            EntryField({picker:'clock',label:'开始时间',value:this.selected.from,hint:'08:00',
               change:(v:string)=>this.update((f:WindowFields)=>{f.from=v})}).layoutWeight(1)
-            EntryField({label:'结束时间',value:this.selected.to,hint:'21:00',
+            EntryField({picker:'clock',label:'结束时间',value:this.selected.to,hint:'21:00',
               change:(v:string)=>this.update((f:WindowFields)=>{f.to=v})}).layoutWeight(1)
           }.width('100%')
           Text('结束早于开始时，按跨午夜处理。').width('100%').fontSize(13).fontColor(SUB)
@@ -218,7 +270,7 @@ export struct PreferencePage {
                 }))
             })
           }.width('100%')
-          EntryField({label:'仅指定日期（填写后取代星期）',value:this.selected.date,hint:'年-月-日',
+          EntryField({picker:'date',label:'仅指定日期（填写后取代星期）',value:this.selected.date,hint:'年-月-日',
             change:(v:string)=>this.update((f:WindowFields)=>{f.date=v})})
           if(this.ruleError){Text(this.ruleError).fontColor(DANGER).fontSize(14).width('100%')}
           MainButton({label:'更新时段',press:()=>{
@@ -295,6 +347,31 @@ export struct PreferencePage {
     }.width('100%').padding(16).borderRadius(18).backgroundColor(CARD)
   }
   @Builder
+  suggestion() {
+    Column({space:10}) {
+      Text('核对作息变化').fontColor(TEXT).fontSize(18).fontWeight(FontWeight.Bold).width('100%')
+      Text(this.turns[this.turns.length-1]?.assistant || '请核对本次建议').fontSize(15).fontColor(TEXT).width('100%')
+      Row({space:8}) {
+        MainButton({label:'取消',active:!this.parsing,secondary:true,press:()=>{
+          this.result=undefined;this.turns=recall(this.vm.data,'preferences')
+        }}).layoutWeight(1)
+        MainButton({label:'采用建议',active:!this.parsing && this.previewLines.length>0 && !this.result?.ambiguities.some(a=>a.blocking),press:()=>{
+          if(!this.result)return
+          this.fill(this.result.proposed)
+          this.result=undefined
+          this.text=''
+          this.adopted=true
+          this.showTurns=false
+          this.error=''
+          this.scroll.scrollEdge(Edge.Top)
+        }}).layoutWeight(1)
+      }.width('100%')
+      ForEach(this.result?.ambiguities ?? [],(q:Ambiguity)=>{Text(q.message).fontSize(14).fontColor(DANGER)})
+      ForEach(this.previewLines,(line:string)=>{Text(line).fontSize(14).fontColor(SUB).width('100%')})
+    }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
+  }
+
+  @Builder
   language() {
     Column({space:12}) {
       Row() {
@@ -317,37 +394,31 @@ export struct PreferencePage {
         change:(s:string)=>{this.text=s}}).enabled(!this.parsing)
       MainButton({label:this.parsing?'解析中':this.result?'继续调整':'预览偏好建议',secondary:true,loading:this.parsing,
         active:!!this.text.trim(),press:()=>this.parse()})
-      if (this.result) {
-        Text(descriptionOf(this.result.proposed)).fontSize(14).fontColor(TEXT).width('100%')
-        ForEach(compactRules(this.result.proposed.rules),(g:RuleGroup)=>{
-          Text(g.label+'  '+g.summary).fontSize(14).fontColor(SUB).width('100%')
-        })
-        ForEach(this.result.ambiguities,(q:Ambiguity)=>{Text(q.message).fontSize(14).fontColor(DANGER)})
-        Row({space:8}) {
-          MainButton({label:'取消',active:!this.parsing,secondary:true,press:()=>{this.result=undefined;this.turns=recall(this.vm.data,'preferences')}}).layoutWeight(1)
-          MainButton({label:'采用建议',active:!this.parsing && !this.result.ambiguities.some(a=>a.blocking),press:()=>{
-            if (this.result) this.fill(this.result.proposed)
-            this.result=undefined
-            this.text=''
-          }}).layoutWeight(1)
-        }
-      }
     }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
   }
 
   build() {
     Column() {
-      PageBar({vm:this.vm,title:this.advanced?'学习与规划':'日常作息'})
-      Scroll() {
+      PageBar({vm:this.vm,title:this.advanced?'学习与规划':'日常作息',interceptBack:true,onBack:()=>{
+        if(!this.confirmLeave())this.vm.back()
+      }})
+      Scroll(this.scroll) {
         Column({space:16}) {
-          if (this.advanced) {this.sessions()}
+          if(this.result) {this.suggestion()}
+          if (this.advanced && !this.result && !this.parsing) {this.sessions()}
           this.language()
-          if (!this.advanced) {this.windows();this.sessions()}
-          else {this.windows()}
+          if(!this.result && !this.parsing) {
+            this.windows()
+            if (!this.advanced) {this.sessions()}
+          }
         }.width('100%').padding({left:20,right:20,bottom:28})
       }.align(Alignment.Top).scrollBar(BarState.Off).width('100%').layoutWeight(1)
       if (this.error) {Text(this.error).fontSize(14).fontColor(DANGER).width('90%')}
-      MainButton({label:'保存长期偏好',active:!this.parsing,press:()=>this.save()}).padding({left:20,right:20,top:8,bottom:12})
+      if(this.adopted && !this.result) {
+        Text('已采用建议，保存后生效').fontColor(INK).fontSize(15).fontWeight(FontWeight.Medium)
+          .width('90%').padding({top:8,bottom:4})
+      }
+      MainButton({label:this.result?'请先核对建议':'保存作息与偏好',active:!this.parsing && !this.result,press:()=>this.save()}).padding({left:20,right:20,top:8,bottom:12})
     }.width('100%').height('100%').backgroundColor(BG)
     .bindSheet($$this.showEdit,this.ruleEditor(),{height:'87%',dragBar:true,showClose:false,backgroundColor:CARD})
   }

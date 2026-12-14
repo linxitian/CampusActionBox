@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from functools import lru_cache
 from typing import TypeVar
 from uuid import uuid4
@@ -101,6 +101,21 @@ class Guard:
         self.app = app
         self.config = config
         self.hits: deque[float] = deque()
+        # Bound memory independently of the number of unauthenticated sources.
+        self.sources: OrderedDict[str, tuple[float, int]] = OrderedDict()
+
+    def check_source(self, scope: Scope, now: float) -> None:
+        # The ASGI server supplies the peer. Never accept arbitrary forwarded headers here.
+        peer = scope.get("client")
+        key = peer[0] if peer else "unknown"
+        start, count = self.sources.pop(key, (now, 0))
+        if now - start >= 60:
+            start, count = now, 0
+        self.sources[key] = (start, count + 1)
+        if len(self.sources) > 1024:
+            self.sources.popitem(last=False)
+        if count >= max(30, self.config.requests_per_minute * 2):
+            raise Failure(429, "RATE_LIMIT", "请求过于频繁，请稍后再试。")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
@@ -130,6 +145,8 @@ class Guard:
 
         try:
             if scope["path"] != PREFIX + "/health" or scope["method"] != "GET":
+                now = time.monotonic()
+                self.check_source(scope, now)
                 if not self.config.token or (
                     self.config.require_expiry and self.config.token_expiration is None
                 ):
@@ -140,7 +157,6 @@ class Guard:
                     and time.time() >= self.config.token_expiration
                 ) or not hmac.compare_digest(provided, ("Bearer " + self.config.token).encode()):
                     raise Failure(401, "UNAUTHORIZED", "请检查服务地址和访问令牌。")
-                now = time.monotonic()
                 while self.hits and self.hits[0] < now - 60:
                     self.hits.popleft()
                 if len(self.hits) >= self.config.requests_per_minute:

@@ -29,6 +29,21 @@ export function targetId(o:DraftOperation):string {
   if ('itemId' in o.value) return o.value.itemId
   return o.value.id
 }
+// Compare each item's own content and ordered steps. Removing a preceding
+// card must not highlight every following card.
+export function cardContent(d:Draft,id:string):string {
+  const steps=draftSteps(d,id)
+  const ids=new Set(steps.map(x=>x.id))
+  const item=draftItems(d).find(i=>i.id===id)
+  return JSON.stringify([item,steps,draftRules(d,id),draftBlocks(d,id),
+    d.dependencies.filter(e=>ids.has(e.successorId)),d.ambiguities.filter(q=>q.targetId===id),
+    item?.kind==='COURSE'?d.calendar:null])
+}
+
+export function changedTargets(before:Draft,after:Draft):string[] {
+  return draftItems(after).filter(i=>cardContent(before,i.id)!==cardContent(after,i.id)).map(i=>i.id)
+}
+
 export function drop(d:Draft,id:string,savedSteps:Step[]=[]):void {
   d.plan=null
   const steps=new Set(draftSteps(d,id).map(x=>x.id))
@@ -73,7 +88,7 @@ export function overlay(state:State,draft:Draft,now:number):State {
         requireRule(v.status==='PENDING' && !old || old && live(old.status) && v.status===old.status &&
           (old.kind===v.kind || old.kind==='FLEXIBLE' && v.kind==='FIXED' && old.pendingTime && !v.pendingTime &&
           !s.steps.some(x=>x.itemId===v.id) && draftBlocks(draft,v.id).some(b=>b.mobility==='IMMUTABLE')),
-          '不能通过识别更改完成状态或类别')
+          '不能通过识别改写完成状态或已有安排的时间规则')
         upsert(s.items,v,o.expectedRevision)
         break
       }

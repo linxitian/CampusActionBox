@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
@@ -32,7 +32,7 @@ from ..scheduler.ordering import estimate
 from . import prompts, conversation
 from .provider import Provider, prepare_image
 from .shapes import Findings, Parts, Three, PreferencePatch, Refinement
-from .semantics import allocate, breakdown, preferences
+from .semantics import allocate, breakdown, preferences, preference_answer, scoped_preferences
 from .drafts import create_draft, refine, refine_context, initial_request, summarize, set_steps, values
 from .partial import allow_partial
 from .academic import course_items, sessions
@@ -387,6 +387,8 @@ async def refine_draft(request: Request):
 @router.post("/preferences/parse")
 async def parse_preferences(request: Request):
     data = await read_json(request, PreferenceRequest)
+    tz = zone(data.current.timezone)
+    local = (data.referenceAt or datetime.now(tz)).astimezone(tz)
     current = data.current.model_dump(mode="json", exclude={"rules"}, exclude_none=True)
     current["rules"] = [
         r.model_dump(mode="json", exclude={"reason"}, exclude_none=True) for r in data.current.rules[:160]
@@ -397,19 +399,19 @@ async def parse_preferences(request: Request):
         {
             "instruction": data.text,
             "timezone": data.current.timezone,
+            "referenceAt": local.isoformat(),
+            "today": local.date().isoformat(),
+            "tomorrow": (local.date() + timedelta(days=1)).isoformat(),
+            "dayOfWeek": local.isoweekday(),
             "current": current,
             "history": conversation.history(data.conversation),
         },
     )
+    patch = scoped_preferences(patch, data.text, local.date())
     proposed, questions = preferences(data.current, patch)
     if patch.reply and not any(q.blocking for q in questions) and proposed == data.current:
         questions = []
-    answer = (
-        questions[0].message
-        if questions
-        else (patch.reply if proposed == data.current else None)
-        or f"建议每天最多安排 {proposed.maxDailyTaskMinutes} 分钟，任务间休息 {proposed.breakMinutes} 分钟。"
-    )
+    answer = questions[0].message if questions else preference_answer(data.current, proposed, patch)
     return result(
         PreferenceResult(
             proposed=proposed,

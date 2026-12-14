@@ -56,6 +56,36 @@ export function bindSlot(itemId:string,r:PendingCourse,t?:Semester):CourseRule|u
     semesterId:t.id,weeks,teacher:r.teacher,location:r.location,revision:1}
 }
 
+// Manual changes stay in this preview. Keep pending session IDs stable when
+// a partially known calendar becomes complete or is edited back to partial.
+export function setDraftCalendar(d:Draft,hint:CalendarHint):void {
+  const term=toSemester(hint)
+  const oldId=d.calendar?.id
+  d.calendar=copy(hint)
+  d.inferredWeekCount=false
+  const items=d.operations.filter(o=>o.op==='UPSERT_ITEM').map(o=>(o as UpsertItem).value)
+  for (const i of items.filter(v=>v.kind==='COURSE')) {
+    const pending=copy(i.pendingCourses ?? [])
+    d.operations=d.operations.filter(op=>{
+      if(op.op!=='UPSERT_COURSE_RULE' || op.expectedRevision!==null)return true
+      const r=(op as UpsertCourseRule).value
+      if(r.itemId!==i.id || (r.semesterId!==hint.id && r.semesterId!==oldId))return true
+      pending.push({id:r.id,semesterId:hint.id,weekday:r.weekday,startPeriod:r.startPeriod,
+        endPeriod:r.endPeriod,weeks:r.weeks,teacher:r.teacher,location:r.location,parity:null})
+      return false
+    })
+    const rest:PendingCourse[]=[]
+    for(const row of pending) {
+      if(row.semesterId && row.semesterId!==hint.id && row.semesterId!==oldId) {rest.push(row); continue}
+      row.semesterId=hint.id
+      const rule=bindSlot(i.id,row,term)
+      if(rule)d.operations.push({op:'UPSERT_COURSE_RULE',value:rule,expectedRevision:null})
+      else rest.push(row)
+    }
+    if(pending.length)i.pendingCourses=rest
+  }
+}
+
 export function bindSemester(s:Snapshot,t:Semester):number {
   let count=0
   s.pendingCalendars=(s.pendingCalendars ?? []).filter(h=>h.id!==t.id)

@@ -103,6 +103,81 @@ def allocate(steps: list[Step], minutes: int):
         left -= s.remainingMinutes
 
 
+def scoped_preferences(patch: PreferencePatch, instruction: str, local_day: date) -> PreferencePatch:
+    """A single explicit relative day must never become a repeating rule."""
+    if not patch.rules or re.search(
+        r"每|周|星期|礼拜|一直|长期|开始|以后|起都|平时|工作日|连续|未来|接下来|从.+起", instruction
+    ):
+        return patch
+    if not re.search(r"今天|今日|今晚|明天|明晚|明早|明日|后天", instruction):
+        return patch
+    target = relative_day(instruction, local_day)
+    if target is None:
+        return patch
+    normalized = patch.model_copy(deep=True)
+    for rule in normalized.rules:
+        second_half = (
+            rule.start == 0
+            and any(
+                r.end == 1440 and r.start > 0 and r.kind == rule.kind and r.operation == rule.operation
+                for r in normalized.rules
+            )
+            and (
+                rule.localDate == target + timedelta(days=1)
+                or (target.isoweekday() % 7 + 1) in rule.days
+                or bool(re.search("跨|午夜|次日|凌晨", instruction))
+            )
+        )
+        rule.localDate = target + timedelta(days=int(second_half))
+        rule.days = []
+    return normalized
+
+
+def preference_answer(current: Preferences, proposed: Preferences, patch: PreferencePatch) -> str:
+    if proposed == current:
+        return patch.reply or "当前作息已符合这次要求。"
+
+    def clock(minute: int) -> str:
+        return f"{minute // 60:02}:{minute % 60:02}"
+
+    def label(rule: AvailabilityRule) -> str:
+        day = (
+            f"仅 {rule.localDate}"
+            if rule.localDate
+            else "每周" + "一二三四五六日"[(rule.weekday or 1) - 1]
+        )
+        kind = {"AVAILABLE": "可安排", "PROTECTED": "留空", "PREFERRED": "优先安排"}[rule.kind]
+        return f"{day} {clock(rule.startMinute)}–{clock(rule.endMinute)} {kind}"
+
+    def key(r: AvailabilityRule):
+        return r.localDate, r.weekday, r.kind, r.startMinute, r.endMinute, r.weight
+
+    old = {key(r) for r in current.rules}
+    new = {key(r) for r in proposed.rules}
+    changes = [label(r) for r in proposed.rules if key(r) not in old]
+    changes += ["取消" + label(r) for r in current.rules if key(r) not in new]
+    for field, title in (
+        ("maxDailyTaskMinutes", "每天最多"),
+        ("breakMinutes", "任务间休息"),
+        ("bufferMinutes", "预留缓冲"),
+        ("minSessionMinutes", "每次至少"),
+        ("preferredSessionMinutes", "理想时长"),
+        ("maxSessionMinutes", "每次最多"),
+    ):
+        if getattr(current, field) != getattr(proposed, field):
+            changes.append(f"{title} {getattr(proposed, field)} 分钟")
+    for field, title in (
+        ("preserveExistingPlans", "尽量保留已有安排"),
+        ("defaultSplittable", "默认允许拆分"),
+    ):
+        if getattr(current, field) != getattr(proposed, field):
+            changes.append(("开启" if getattr(proposed, field) else "关闭") + title)
+    if not changes:
+        return patch.reply or "已更新规则说明，请核对后采用。"
+    more = f"等 {len(changes)} 项调整" if len(changes) > 4 else ""
+    return "建议" + "，".join(changes[:4]) + more + "。"
+
+
 def preferences(current: Preferences, patch: PreferencePatch) -> tuple[Preferences, list[Ambiguity]]:
     proposed = current.model_copy(deep=True)
     questions = [issue(None, "preferences", q) for q in patch.questions]

@@ -47,7 +47,8 @@ def baseline():
 
 def main():
     env=dotenv_values(ROOT/"backend/.env")
-    client=httpx.Client(base_url="http://127.0.0.1:18733/api/v1",timeout=130,trust_env=False,
+    port=int(os.environ.get("CAB_PORT","18733"))
+    client=httpx.Client(base_url=f"http://127.0.0.1:{port}/api/v1",timeout=130,trust_env=False,
         headers={"Authorization":"Bearer "+env["DEV_ACCESS_TOKEN"]})
     s=baseline()
 
@@ -106,6 +107,16 @@ def main():
         assert any(r["weekday"]==7 and r["startMinute"]==480 and r["endMinute"]==720 and
                    r["kind"]=="PROTECTED" for r in parsed["proposed"]["rules"])
         print("PASS preference extraction",flush=True)
+    if "relative" in selected:
+        parsed=call("ai/preferences/parse",dict(text="今晚七点到九点休息，只限今晚。",
+            referenceAt="2026-12-13T16:35:00Z", current=s["preferences"]),"PreferenceResult")
+        assert any(r["localDate"]=="2026-12-14" and r["weekday"] is None and r["startMinute"]==1140
+                   and r["endMinute"]==1260 and r["kind"]=="PROTECTED" for r in parsed["proposed"]["rules"])
+        assert "19:00" in parsed["conversation"][-1]["assistant"]
+        print("PASS relative preference anchored to local date",flush=True)
+        draft=call("ai/import/analyze",dict(snapshot=s,referenceAt=None,text="你好，早上好！"))
+        assert draft["operations"]==[]
+        print("PASS greeting has no actions",flush=True)
     if "history" in selected:
         d=call("ai/recognize/text",dict(text="明天 15:00 在礼堂开会。",snapshot=s,referenceAt="2026-09-01T08:00:00+08:00"))
         assert any(q["field"]=="endAt" and q["blocking"] for q in d["ambiguities"])

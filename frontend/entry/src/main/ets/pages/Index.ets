@@ -44,6 +44,7 @@ struct Index {
     NavDestination() {
       if (name==='welcome') { Welcome({vm:this.vm}) }
       else if (name==='import') { ImportPage({vm:this.vm,flow:this.flow,focus:param.id}) }
+      else if (name==='editCalendar') { TermPage({vm:this.vm,flow:this.flow}) }
       else if (name==='settings' && param.id==='term') { TermPage({vm:this.vm}) }
       else if (name==='settings' && (param.id==='schedule'||param.id==='study')) {
         PreferencePage({vm:this.vm,focus:param.id})
@@ -68,6 +69,10 @@ struct Index {
       else if (name==='changes') { Changes({vm:this.vm,route:param}) }
       else if (name==='source') { SourceInfo({vm:this.vm,route:param}) }
     }.hideTitleBar(true).backgroundColor(BG)
+    .onBackPressed(()=>{
+      if(name==='settings' && (param.id==='study'||param.id==='schedule'))return this.vm.guardPreferenceBack?.() ?? false
+      return false
+    })
   }
 
   @Builder

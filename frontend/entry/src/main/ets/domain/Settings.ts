@@ -29,6 +29,12 @@ export function semester(id:string,name:string,monday:string,count:string,period
   at(start,0,tz)
   requireRule(weekday(start)===1,'第一教学周必须从周一开始')
   requireRule(name.trim(),'请输入学期名称')
+  const times=parsePeriods(periods)
+  requireRule(times.length,'请填写本学期实际节次')
+  return {id,name:name.trim(),week1Monday:start,weekCount:numberField(count,1,53,'学期周数'),timezone:tz,periods:times}
+}
+
+export function parsePeriods(periods:string):Period[] {
   const times:Period[]=[]
   for (const entry of periods.trim().split(/[\n,，;；]+/).filter(r=>!!r.trim())) {
     const label=entry.trim().match(/^第\s*(\d+)\s*节\s*/)
@@ -40,8 +46,18 @@ export function semester(id:string,name:string,monday:string,count:string,period
     requireRule(a<b && (!times.length || times[times.length-1].endMinute<=a),'请按时间顺序填写，节次不能交叉')
     times.push({periodNo:no,startMinute:a,endMinute:b})
   }
-  requireRule(times.length && times.length<=99,'请填写本学期实际节次')
-  return {id,name:name.trim(),week1Monday:start,weekCount:numberField(count,1,53,'学期周数'),timezone:tz,periods:times}
+  requireRule(times.length<=99 && times.every(p=>p.periodNo<=99),'请核对节次数量')
+  return times
+}
+
+export function calendarInput(id:string,name:string,monday:string,count:string,periods:string,tz:string):CalendarHint {
+  const start=monday.trim()
+  if(start) {
+    at(start,0,tz)
+    requireRule(weekday(start)===1,'第一教学周必须从周一开始')
+  }
+  return {id,name:name.trim() || '本学期',week1Monday:start || null,timezone:tz,periods:parsePeriods(periods),
+    weekCount:count.trim()?numberField(count,1,53,'学期周数'):null}
 }
 
 export function saveTerm(state:State,t:Semester):void {
@@ -70,9 +86,28 @@ export function compactRules(rules:AvailabilityRule[]):RuleGroup[] {
       '周'+g.days.map(d=>DAYS[d-1]).join('、'))
     const kind=r.kind==='AVAILABLE'?'可安排':r.kind==='PROTECTED'?'不安排':'优先安排'
     g.label=(r.reason?r.reason+' · ':'')+kind
-    g.summary=days+'  '+hm(r.startMinute)+' – '+hm(r.endMinute)
+    g.summary=(r.localDate?'仅 ':'长期 · ')+days+'  '+hm(r.startMinute)+' – '+hm(r.endMinute)
     return g
   })
+}
+
+function ruleKey(r:AvailabilityRule):string {
+  return JSON.stringify([r.localDate,r.weekday,r.startMinute,r.endMinute,r.kind,r.weight,r.reason])
+}
+
+export function preferenceChanges(before:Preferences,after:Preferences):string[] {
+  const old=new Set(before.rules.map(ruleKey))
+  const next=new Set(after.rules.map(ruleKey))
+  const lines=compactRules(after.rules.filter(r=>!old.has(ruleKey(r)))).map(g=>'新增 · '+g.summary+'  '+g.label)
+  compactRules(before.rules.filter(r=>!next.has(ruleKey(r)))).forEach(g=>lines.push('移除 · '+g.summary+'  '+g.label))
+  if(before.maxDailyTaskMinutes!==after.maxDailyTaskMinutes || before.minSessionMinutes!==after.minSessionMinutes ||
+    before.preferredSessionMinutes!==after.preferredSessionMinutes || before.maxSessionMinutes!==after.maxSessionMinutes ||
+    before.breakMinutes!==after.breakMinutes || before.bufferMinutes!==after.bufferMinutes) {
+    lines.push(descriptionOf(after)+'，理想时长 '+after.preferredSessionMinutes+' 分钟')
+  }
+  if(before.preserveExistingPlans!==after.preserveExistingPlans)lines.push((after.preserveExistingPlans?'开启':'关闭')+'优先保留原有时间')
+  if(before.defaultSplittable!==after.defaultSplittable)lines.push((after.defaultSplittable?'允许':'不允许')+'拆分新任务')
+  return lines
 }
 
 export interface WindowFields {

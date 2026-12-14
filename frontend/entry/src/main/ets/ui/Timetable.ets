@@ -4,7 +4,7 @@ import { Model, action, uuid } from '../app/Model'
 import { pendingItems, pendingOnDay, PointGroup, pointGroups, StartPoint, incompleteSummary } from '../domain/Pending'
 import { Item, Period } from '../domain/Contracts'
 import { ms, at, hm, minuteOf, inDay, weekday, MINUTE } from '../domain/Time'
-import { DAYS, md, Cell, weekDates, teachingWeek, layout, calendarColors, timeLabel, title, locationOf } from '../domain/Views'
+import { axisMarks, AxisMark, dragOffset, DAYS, md, Cell, weekDates, teachingWeek, layout, calendarColors, timeLabel, title, locationOf } from '../domain/Views'
 import { FILL, RootHeading, GUTTER, BG, CARD, INK, TEXT, SUB, BLUE, TINT, DANGER, LINE, Glyph, IconButton } from './Kit'
 
 const SCALE:number=0.89
@@ -75,7 +75,8 @@ export struct Timetable {
     this.panAccepted=false
     this.pageX=0
     this.grabRevision=this.vm.schedule.revision
-    this.resize=h>36 && y<9?-1:h>36 && y>h-9?1:0
+    const edge=Math.min(20,h*0.3)
+    this.resize=h>32 && y<edge?-1:h>32 && y>h-edge?1:0
     this.dx=0
     this.dy=0
     this.dragging=c.id
@@ -94,7 +95,7 @@ export struct Timetable {
   private follow(c:Cell,event:GestureEvent):void {
     if (this.dragging!==c.id) return
     this.dx=this.resize||this.vm.single?0:event.offsetX
-    this.dy=event.offsetY
+    this.dy=dragOffset(c.start,c.end,this.resize,event.offsetY,SCALE)
     const delta=this.amount(c)
     this.hint='周'+DAYS[weekday(inDay(c.day,this.shiftDay(c)))-1]+'  '+
       hm(c.start+(this.resize>0?0:delta))+' – '+hm(c.end+(this.resize<0?0:delta))
@@ -146,6 +147,11 @@ export struct Timetable {
   }
 
   @Computed
+  get marks():AxisMark[] {
+    return axisMarks(this.periods,this.dates.includes(this.vm.today)?this.cursor:-1,SCALE)
+  }
+
+  @Computed
   get heading():string {
     const range=this.vm.single?md(this.dates[0])+'  星期'+DAYS[weekday(this.dates[0])-1]:
       md(this.dates[0])+' – '+md(this.dates[6])
@@ -185,8 +191,11 @@ export struct Timetable {
     }},()=>{this.pageX=-direction*Math.max(Math.abs(this.pageX),this.widthVp*0.45)})
   }
 
+  blocked(c:Cell):boolean {return this.compact(c)?c.groupBlocked:c.block.status==='BLOCKED'}
+  locked(c:Cell):boolean {return this.compact(c)?c.groupLocked:c.block.mobility==='LOCKED'}
+  focused(c:Cell):boolean {return this.compact(c)?c.group.includes(this.vm.focusId):c.block.id===this.vm.focusId}
   color(c:Cell):Resource {
-    if(c.block.status==='BLOCKED')return $r('app.color.rose')
+    if(this.blocked(c))return $r('app.color.rose')
     return [TINT,$r('app.color.lilac'),$r('app.color.green'),$r('app.color.sand'),$r('app.color.aqua'),$r('app.color.blush')][c.color]
   }
   cellDuration(c:Cell):number {
@@ -207,14 +216,14 @@ export struct Timetable {
   }
   open(c:Cell):void {
     if (this.moved || this.panAccepted || this.paging || this.dragging || Date.now()-this.endedDrag<250) return
-    if(c.block.status==='COMPLETED'){
-      this.vm.go('detail',c.block.itemId,c.block.id)
-      return
-    }
     if (c.group.length>1 && this.compact(c)) {
       this.choices=[]
       this.overlap=c.group
       this.showGroup=true
+      return
+    }
+    if(c.block.status==='COMPLETED'){
+      this.vm.go('detail',c.block.itemId,c.block.id)
       return
     }
     this.vm.quickSlot=c.block.id
@@ -245,6 +254,8 @@ export struct Timetable {
             Row({space:12}) {
               Glyph({icon:$r('app.media.ic_calendar'),tint:INK})
               Column({space:4}) {
+                if(c.block.status==='BLOCKED') {Text('锁定冲突，需核对').fontSize(13).fontColor(DANGER)}
+                else if(c.block.mobility==='LOCKED') {Text('已锁定').fontSize(13).fontColor(INK)}
                 Text(title(this.vm.schedule,c.block)).fontSize(17).fontColor(TEXT)
                 Text(timeLabel(c.block,this.vm.zone)+'  '+locationOf(this.vm.schedule,c.block)).fontSize(13).fontColor(SUB)
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -298,50 +309,68 @@ export struct Timetable {
   }
 
   @Builder
-  cell(c:Cell) {
-    Column({space:2}) {
-      if (this.compact(c)) {
-        Text(c.group.length+' 项').fontSize(11).fontColor(INK).fontWeight(FontWeight.Bold)
+  cell(row:RepeatItem<Cell>) {
+    Stack({alignContent:Alignment.TopEnd}) {
+      Column({space:2}) {
+      if (this.compact(row.item)) {
+        Text(row.item.group.length+' 项').fontSize(11).fontColor(INK).fontWeight(FontWeight.Bold)
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-      } else if (this.vm.single && c.end-c.start<56) {
+      } else if (this.vm.single && row.item.end-row.item.start<56) {
         Row({space:6}) {
-          Text(title(this.vm.schedule,c.block)).fontWeight(FontWeight.Medium).fontColor(TEXT).fontSize(13)
+          Text(title(this.vm.schedule,row.item.block)).fontWeight(FontWeight.Medium).fontColor(TEXT).fontSize(13)
             .maxLines(1).layoutWeight(1).textOverflow({overflow:TextOverflow.Ellipsis})
-          if (this.cardWidth(c)>170) {
-            Text(timeLabel(c.block,this.vm.zone)).fontColor(SUB).fontSize(11).maxLines(1)
+          if (this.cardWidth(row.item)>170) {
+            Text(timeLabel(row.item.block,this.vm.zone)).fontColor(SUB).fontSize(11).maxLines(1)
           }
         }.width('100%').constraintSize({minHeight:15})
       } else {
-        Text(title(this.vm.schedule,c.block)).fontWeight(FontWeight.Bold).fontColor(TEXT)
-          .fontSize(this.vm.single?15:11).maxLines(this.vm.single || c.end-c.start<44?1:2)
+        Text(title(this.vm.schedule,row.item.block)).fontWeight(FontWeight.Bold).fontColor(TEXT)
+          .fontSize(this.vm.single?15:11).maxLines(this.vm.single || row.item.end-row.item.start<44?1:2)
           .textOverflow({overflow:TextOverflow.Ellipsis})
-        if (this.vm.single || c.end-c.start>=64) {
-          Text(this.vm.single?timeLabel(c.block,this.vm.zone):hm(c.start)).fontSize(this.vm.single?13:10)
+        if (this.vm.single || row.item.end-row.item.start>=64) {
+          Text(this.vm.single?timeLabel(row.item.block,this.vm.zone):hm(row.item.start)).fontSize(this.vm.single?13:10)
             .fontColor(SUB).maxLines(1)
         }
-        if (locationOf(this.vm.schedule,c.block) && c.end-c.start>=85) {
-          Text(locationOf(this.vm.schedule,c.block)).fontSize(this.vm.single?13:10).fontColor(SUB)
+        if (locationOf(this.vm.schedule,row.item.block) && row.item.end-row.item.start>=85) {
+          Text(locationOf(this.vm.schedule,row.item.block)).fontSize(this.vm.single?13:10).fontColor(SUB)
             .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
         }
       }
-      if (c.block.status==='BLOCKED' && c.end-c.start>78) {
-        Text('需处理').fontSize(11).fontColor(DANGER)
+      }.width('100%').height('100%')
+        .alignItems(HorizontalAlign.Start).justifyContent(row.item.end-row.item.start<56?FlexAlign.Center:FlexAlign.Start)
+        .padding({left:this.vm.single?8:3,right:this.locked(row.item)?14:this.vm.single?8:2,top:row.item.end-row.item.start<56?0:6})
+      if (this.blocked(row.item)) {
+        Text('!').width(13).height(14).textAlign(TextAlign.Center).fontSize(11).fontColor(Color.White)
+          .fontWeight(FontWeight.Bold).backgroundColor(DANGER).borderRadius(6).margin({top:1,right:1})
+          .hitTestBehavior(HitTestMode.None)
+      } else if(this.locked(row.item)) {
+        Glyph({icon:$r('app.media.ic_lock'),px:12,tint:INK}).margin({top:2,right:2})
+          .hitTestBehavior(HitTestMode.None)
       }
-    }.alignItems(HorizontalAlign.Start).justifyContent(c.end-c.start<56?FlexAlign.Center:FlexAlign.Start)
-    .padding({left:this.vm.single?8:3,right:this.vm.single?8:2,top:c.end-c.start<56?0:this.vm.single?6:3})
-    .backgroundColor(this.color(c)).width(this.cardWidth(c))
-    .height(Math.max(17,this.cellDuration(c)*SCALE-2+(this.dragging===c.id?this.resize*this.dy:0))).borderRadius(this.vm.single?12:6).clip(true)
-    .border({width:c.block.id===this.vm.focusId?1.8:c.block.mobility==='LOCKED'?1:0,color:c.block.status==='BLOCKED'?DANGER:BLUE})
-    .position({x:this.originX(c)+1,y:c.start*SCALE+1})
-    .translate({x:this.dragging===c.id?this.dx:this.pageX,y:this.dragging===c.id && this.resize<=0?this.dy:0})
-    .zIndex(this.dragging===c.id?6:1).opacity(this.dragging===c.id?0.88:Math.max(0.08,1-Math.abs(this.pageX)*2/this.widthVp))
-    .shadow({radius:this.dragging===c.id?12:0,offsetY:4,color:this.dragging===c.id?'#351344A2':Color.Transparent})
-    .accessibilityGroup(true).accessibilityText(title(this.vm.schedule,c.block)+' '+timeLabel(c.block,this.vm.zone))
-    .onClick(()=>this.open(c))
+      if(!this.compact(row.item) && this.cellDuration(row.item)*SCALE>32 && row.item.block.status!=='COMPLETED') {
+        Column() {
+          Row().height(2).width(13).borderRadius(2).backgroundColor(INK)
+          Blank()
+          Row().height(2).width(13).borderRadius(2).backgroundColor(INK)
+        }.width('100%').height('100%').padding({top:2,bottom:2}).opacity(this.dragging===row.item.id?0.95:0.35)
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+    .backgroundColor(this.color(row.item)).width(this.cardWidth(row.item))
+    .height(Math.max(17,this.cellDuration(row.item)*SCALE-2+(this.dragging===row.item.id?this.resize*this.dy:0))).borderRadius(this.vm.single?12:6).clip(true)
+    .border({width:this.focused(row.item)?2:this.locked(row.item)?1:0,color:this.blocked(row.item)?DANGER:BLUE})
+    .position({x:this.originX(row.item)+1,y:row.item.start*SCALE+1})
+    .animation({duration:this.dragging?0:this.vm.motion(230),curve:Curve.EaseOut})
+    .translate({x:this.dragging===row.item.id?this.dx:this.pageX,y:this.dragging===row.item.id && this.resize<=0?this.dy:0})
+    .zIndex(this.dragging===row.item.id?6:1).opacity(this.dragging===row.item.id?0.88:Math.max(0.08,1-Math.abs(this.pageX)*2/this.widthVp))
+    .shadow({radius:this.dragging===row.item.id?12:0,offsetY:4,color:this.dragging===row.item.id?'#351344A2':Color.Transparent})
+    .accessibilityGroup(true).accessibilityText((this.compact(row.item)?row.item.group.length+' 项安排':title(this.vm.schedule,row.item.block))+' '+timeLabel(row.item.block,this.vm.zone)+
+      (this.blocked(row.item)?'，锁定冲突':this.locked(row.item)?'，已锁定':''))
+    .onClick(()=>this.open(row.item))
     .gesture(GestureGroup(GestureMode.Sequence,
-      LongPressGesture({duration:370}).onAction((e:GestureEvent)=>this.startDrag(c,e)),
+      LongPressGesture({duration:370}).onAction((e:GestureEvent)=>this.startDrag(row.item,e)),
       PanGesture({direction:PanDirection.All,distance:3})
-        .onActionUpdate((e:GestureEvent)=>this.follow(c,e)).onActionEnd(()=>this.commitDrag(c))
+        .onActionUpdate((e:GestureEvent)=>this.follow(row.item,e)).onActionEnd(()=>this.commitDrag(row.item))
     ).onCancel(()=>this.resetDrag()))
   }
 
@@ -394,24 +423,22 @@ export struct Timetable {
               if (e.fingerList.length) this.blank(e.fingerList[0].localX,e.fingerList[0].localY)
             }))
           ForEach(HOURS,(h:number)=>{
-            Row({space:4}) {
-              Text(hm(h*60)).fontSize(11).fontColor(SUB).width(39)
-                .opacity(this.dates.includes(this.vm.today) && Math.abs(this.cursor-h*60)<18?0:1)
-              Divider().strokeWidth(0.55).color(LINE).layoutWeight(1)
-            }.width('100%').height(16).position({x:0,y:Math.max(0,h*60*SCALE-8)}).hitTestBehavior(HitTestMode.None)
+            Divider().strokeWidth(0.55).color(LINE).width('100%').position({x:43,y:h*60*SCALE})
+              .hitTestBehavior(HitTestMode.None)
           },(h:number)=>String(h))
-          ForEach(this.periods,(v:Period)=>{
-            Text('第'+v.periodNo+'节').fontSize(9).fontColor(INK).textAlign(TextAlign.Center)
-              .width(38).height(14).backgroundColor(TINT).borderRadius(5)
-              .position({x:0,y:(v.startMinute+v.endMinute)/2*SCALE-7}).hitTestBehavior(HitTestMode.None)
-          },(v:Period)=>v.periodNo+'-'+v.startMinute+'-'+v.endMinute)
+          ForEach(this.marks,(v:AxisMark)=>{
+            Text(v.label).fontSize(v.period?9:11).fontColor(v.period?INK:SUB)
+              .textAlign(v.period?TextAlign.Center:TextAlign.Start).maxLines(1).maxFontScale(1.1)
+              .width(38).height(v.height).backgroundColor(v.period?TINT:Color.Transparent).borderRadius(5)
+              .position({x:0,y:v.top}).hitTestBehavior(HitTestMode.None)
+          },(v:AxisMark)=>v.id+'-'+v.top)
           ForEach(this.dates,(d:string,i:number)=>{
             Column().width(0.55).height('100%').backgroundColor(LINE).position({x:43+i*this.col,y:0})
             .hitTestBehavior(HitTestMode.None)
           },(d:string)=>d)
-          ForEach(this.cells,(c:Cell)=>{
-            if (!this.compact(c) || c.group[0]===c.block.id) { this.cell(c) }
-          },(c:Cell)=>c.id+'-'+c.color+'-'+c.block.revision+'-'+c.start+'-'+c.end+'-'+c.group.join('.')+'-'+c.width+'-'+c.column+'-'+c.dayNumber+'-'+this.vm.item(c.block.itemId)?.revision)
+          Repeat<Cell>(this.cells).each((row:RepeatItem<Cell>)=>{
+            if(!this.compact(row.item) || row.item.group[0]===row.item.block.id) {this.cell(row)}
+          }).key((c:Cell)=>c.id)
           ForEach(this.points,(g:PointGroup)=>{this.point(g)},
             (g:PointGroup)=>g.key+'-'+g.dayIndex+'-'+this.vm.single+'-'+JSON.stringify(g.points))
           if (this.dates.includes(this.vm.today)) {
@@ -420,7 +447,7 @@ export struct Timetable {
                 .backgroundColor(FILL).borderRadius(8)
               Circle({width:6,height:6}).fill(BLUE)
               Divider().strokeWidth(1.1).color(BLUE).layoutWeight(1)
-            }.width('100%').position({x:0,y:this.cursor*SCALE-9}).hitTestBehavior(HitTestMode.None)
+            }.width('100%').position({x:0,y:Math.min(1440*SCALE-18,Math.max(0,this.cursor*SCALE-9))}).hitTestBehavior(HitTestMode.None)
           }
         }.width('100%').height(1440*SCALE).clip(true)
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)

@@ -5,6 +5,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { util } from '@kit.ArkTS'
 import { Capabilities, ChatTurn, BreakdownRequest, BreakdownResult, Item, Draft, PlanRequest, PlanResult, Preferences, PreferenceRequest,
   PreferenceResult, RefineRequest, Snapshot, TextInput, Error as WireError } from '../domain/Contracts'
+import { retryDelay } from './Retry'
 import { matches } from '../domain/Shapes'
 import { ImportStage, ImportStreamParser } from '../domain/ImportProgress'
 import { DraftRecord, copy } from '../domain/State'
@@ -137,8 +138,15 @@ export class Client {
     return new util.Base64Helper().encodeToStringSync(raw.data)
   }
 
-  private async request<T>(path:string,body:string='',form:http.MultiFormData[]=[]):Promise<T> {
+  private async waitRetry(ms:number,base:string,token:string):Promise<void> {
+    await new Promise<void>((resolve:()=>void)=>{setTimeout(resolve,ms)})
+    if(this.base!==base || this.token!==token)throw Error('连接设置已变更，请重新操作')
+  }
+
+  private async request<T>(path:string,body:string='',form:http.MultiFormData[]=[],attempt:number=0):Promise<T> {
     if (!this.configured()) throw Error('请在「设置与个人偏好」中连接 AI 服务')
+    const base=this.base
+    const token=this.token
     const req=http.createHttp()
     const options:http.HttpRequestOptions={
       method:body || form.length ? http.RequestMethod.POST:http.RequestMethod.GET,
@@ -157,6 +165,11 @@ export class Client {
       req.destroy()
     }
     if (response.responseCode!==200) {
+      const delay=retryDelay(response.responseCode,attempt,response.result as string)
+      if(delay>0) {
+        await this.waitRetry(delay,base,token)
+        return this.request<T>(path,body,form,attempt+1)
+      }
       let message='服务返回异常，请重试'
       try {
         const wire=JSON.parse(response.result as string) as WireError
@@ -173,8 +186,10 @@ export class Client {
 
   async capabilities():Promise<Capabilities> {return this.request<Capabilities>('/capabilities')}
 
-  private async streamAnalyze(body:string,form:http.MultiFormData[],onStage?:(stage:ImportStage)=>void):Promise<Draft> {
+  private async streamAnalyze(body:string,form:http.MultiFormData[],onStage?: (stage:ImportStage)=>void,attempt:number=0):Promise<Draft> {
     if (!this.configured()) throw Error('请在「设置与个人偏好」中连接 AI 服务')
+    const base=this.base
+    const token=this.token
     const req=http.createHttp()
     const options:http.HttpRequestOptions={
       method:http.RequestMethod.POST,
@@ -236,6 +251,11 @@ export class Client {
     const tail=decoder.decodeToString(new Uint8Array(0),{stream:false})
     if (rawError.length<8192) rawError+=tail.slice(0,8192-rawError.length)
     if (code!==200) {
+      const delay=retryDelay(code,attempt,rawError,isNdjson && totalBytes>0)
+      if(delay>0) {
+        await this.waitRetry(delay,base,token)
+        return this.streamAnalyze(body,form,onStage,attempt+1)
+      }
       let message='服务返回异常，请重试'
       try {
         const wire=JSON.parse(rawError) as WireError
@@ -303,7 +323,7 @@ export class Client {
     return this.request<PlanResult>(automatic?'/schedule/replan':'/schedule/plan',JSON.stringify(calc))
   }
   async parse(text:string,p:Preferences,requestId:string,conversation:ChatTurn[]=[]):Promise<PreferenceResult> {
-    const payload:PreferenceRequest={requestId:requestId,current:p,text:text,conversation:conversation}
+    const payload:PreferenceRequest={requestId:requestId,current:p,text:text,conversation:conversation,referenceAt:new Date().toISOString()}
     return this.request<PreferenceResult>('/ai/preferences/parse',JSON.stringify(payload))
   }
 }

@@ -1,0 +1,86 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {now,action} from './db.mjs'
+import {newItem,newBlock,emptyState,copy} from '../../frontend/entry/src/main/ets/domain/State.ts'
+import {axisMarks,dragOffset,dayView,calendarColors,layout} from '../../frontend/entry/src/main/ets/domain/Views.ts'
+import {finish} from '../../frontend/entry/src/main/ets/domain/Lifecycle.ts'
+import {MINUTE,DAY} from '../../frontend/entry/src/main/ets/domain/Time.ts'
+import {changedTargets,drop,draftRules,overlay} from '../../frontend/entry/src/main/ets/domain/Draft.ts'
+import {partialDraft,setDraftCalendar} from '../../frontend/entry/src/main/ets/domain/Pending.ts'
+import {calendarInput} from '../../frontend/entry/src/main/ets/domain/Settings.ts'
+
+test('axis avoids current time, nearby hours and adjacent period labels; drag keeps visual height',()=>{
+  const periods=Array.from({length:12},(_,i)=>({periodNo:i+1,startMinute:480+i*50,endMinute:525+i*50}))
+  for(const time of [0,664,712,731,800,1421,1439]){
+    const marks=axisMarks(periods,time,.89)
+    const top=Math.max(0,Math.min(1440*.89-18,time*.89-9))
+    const labels=[...marks,{top,height:18}].sort((a,b)=>a.top-b.top)
+    assert.ok(labels.every((x,j)=>!j || x.top>=labels[j-1].top+labels[j-1].height+1))
+    assert.equal(marks.filter(x=>x.period).length,12)
+  }
+  assert.ok(dragOffset(600,660,-1,1000,.89)<=60*.89-19)
+  assert.equal(dragOffset(0,60,-1,-440,.89),0)
+})
+test('group metadata includes non-first blocked locks and colors survive additions and removals',()=>{
+  const state=emptyState(now,'Asia/Shanghai'),s=state.schedule
+  for(const id of ['i','h','g','f','e','d','c']){
+    const i=newItem(id,id,'FLEXIBLE',s.preferences)
+    s.items.push(i)
+    s.blocks.push(newBlock(id,i,now,now+10*MINUTE))
+  }
+  s.blocks[5].mobility='LOCKED';s.blocks[5].status='BLOCKED'
+  const first=layout(s,'2026-11-30',0,false)[0]
+  assert.ok(first.groupBlocked && first.groupLocked)
+  const colors=calendarColors(s)
+  s.items.unshift(newItem('a','a','FIXED',s.preferences))
+  s.items[2].status='CANCELLED'
+  for(const i of s.items.filter(i=>colors.has(i.id)))assert.equal(colors.get(i.id),calendarColors(s).get(i.id))
+})
+test('past day retains completed blocks without making them pending or visible as active today',()=>{
+  const state=emptyState(now,'Asia/Shanghai'),s=state.schedule
+  const i=newItem('f','合成会议','FIXED',s.preferences)
+  s.items.push(i);s.blocks.push(newBlock('a',i,now-MINUTE,now+30*MINUTE))
+  finish(state,action('f'),i.id,null)
+  assert.equal(dayView(state,now,'').blocks.length,0)
+  const past=dayView(state,now+DAY,'2026-11-30')
+  assert.equal(past.blocks.length,1)
+  assert.equal(past.pending,0)
+  assert.equal(past.done,1)
+})
+test('manual academic facts bind only the preview; deleting a row does not highlight other rows',()=>{
+  const state=emptyState(now,'Asia/Shanghai'),s=state.schedule
+  for(const id of ['x','xx']){
+    const i=newItem(id,id,'COURSE',s.preferences)
+    i.pendingCourses=[{id:id+'r',semesterId:null,weekday:2,startPeriod:1,endPeriod:1,weeks:[1],teacher:null,
+      parity:null,location:null}]
+    s.items.push(i)
+  }
+  const d=partialDraft(state,s.items,'preview')
+  const v=copy(d)
+  drop(v,'x')
+  assert.deepEqual(changedTargets(d,v),[])
+  setDraftCalendar(v,calendarInput('term','秋季','2026-11-30','','08:00-08:45',s.preferences.timezone))
+  assert.equal(draftRules(v,'xx').length,0)
+  setDraftCalendar(v,calendarInput('term','秋季','2026-11-30','16','08:00-08:45',s.preferences.timezone))
+  assert.deepEqual(changedTargets(d,v),['xx'])
+  assert.equal(draftRules(v,'xx')[0].id,'xxr')
+  assert.equal(overlay(state,v,now).schedule.courseRules.length,1)
+  assert.equal(s.semesters.length,0)
+  assert.equal(s.courseRules.length,0)
+})
+
+import {compactRules,preferenceChanges} from '../../frontend/entry/src/main/ets/domain/Settings.ts'
+test('preference preview lists actual deltas and separates one day from repeating rules',()=>{
+  const old=emptyState(now).schedule.preferences
+  const next=copy(old)
+  assert.deepEqual(preferenceChanges(old,next),[])
+  const rule={...next.rules[0],weekday:null,localDate:'2026-12-14',kind:'PROTECTED',startMinute:1140,endMinute:1260,reason:'休息'}
+  next.rules.push(rule)
+  next.preferredSessionMinutes=45
+  assert.match(compactRules(old.rules)[0].summary,/长期/)
+  const lines=preferenceChanges(old,next)
+  assert.equal(lines.length,2)
+  assert.match(lines[0],/仅 2026-12-14.*19:00.*21:00/)
+  assert.match(lines[1],/45 分钟/)
+  assert.match(preferenceChanges(next,old)[0],/移除/)
+})

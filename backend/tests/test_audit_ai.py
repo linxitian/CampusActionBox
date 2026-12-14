@@ -215,3 +215,54 @@ def test_palette_transparency_and_single_user_turn_format_retry(monkeypatch):
     asyncio.run(provider.ask(Findings, "test", {}))
     assert len(calls) == 2 and calls[0] != calls[1]
     assert all([m["role"] for m in call] == ["system", "user"] for call in calls)
+
+
+def test_preference_reference_local_time_and_factual_answer(client, monkeypatch, plan):
+    calls = []
+
+    async def ask(cls, prompt, payload):
+        calls.append(payload)
+        return PreferencePatch(
+            rules=[RulePatch(days=[7], start=1140, end=1260, kind="PROTECTED")],
+            reply="建议每天最多 6 小时",
+        )
+
+    monkeypatch.setattr(client.app.state.model, "ask", ask)
+    body = {"requestId": "p", "text": "明晚七点到九点休息", "current": plan["snapshot"]["preferences"]}
+    response = client.post(
+        "/api/v1/ai/preferences/parse", json=body | {"referenceAt": "2026-12-13T16:35:00Z"}
+    )
+    assert response.status_code == 200
+    assert calls[-1]["today"] == "2026-12-14" and calls[-1]["tomorrow"] == "2026-12-15"
+    assert calls[-1]["dayOfWeek"] == 1 and calls[-1]["referenceAt"].endswith("+08:00")
+    output = response.json()
+    reply = output["conversation"][-1]["assistant"]
+    assert "仅 2026-12-15" in reply and "19:00–21:00" in reply and "每天最多" not in reply
+    assert output["proposed"]["rules"][-1]["weekday"] is None
+    assert output["proposed"]["rules"][-1]["localDate"] == "2026-12-15"
+    legacy = client.post("/api/v1/ai/preferences/parse", json=body | {"text": "每周日晚上七点到九点休息"})
+    assert legacy.status_code == 200 and "每周日" in legacy.json()["conversation"][-1]["assistant"]
+    assert calls[-1]["referenceAt"].endswith("+08:00")
+    assert (
+        client.post(
+            "/api/v1/ai/preferences/parse", json=body | {"referenceAt": "2026-12-13T12:00:00"}
+        ).status_code
+        == 422
+    )
+
+
+def test_relative_temporary_rules_handle_midnight_and_preserve_mixed_scopes():
+    from campus.ai.semantics import scoped_preferences
+
+    patch = PreferencePatch(
+        rules=[
+            RulePatch(days=[7], start=1320, end=1440, kind="PROTECTED"),
+            RulePatch(days=[1], start=0, end=120, kind="PROTECTED"),
+        ]
+    )
+    anchor = date(2026, 12, 13)
+    out = scoped_preferences(patch, "今晚十点到凌晨两点留给我休息", anchor)
+    assert [r.localDate for r in out.rules] == [anchor, date(2026, 12, 14)]
+    assert not any(r.days for r in out.rules)
+    for text in ["今天上午，明天晚上", "今晚和每周一", "从明天开始每天晚上", "下周休息"]:
+        assert scoped_preferences(patch, text, anchor) == patch

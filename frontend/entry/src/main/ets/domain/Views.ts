@@ -1,5 +1,5 @@
 import { pendingOnDay, timeHint } from './Pending'
-import type { Block, Item, Snapshot, Step } from './Contracts'
+import type { Block, Item, Snapshot, Step, Period } from './Contracts'
 import type { State } from './State'
 import { calendar, dateKey, weekNo, weekday, monday, ms, at, inDay, minuteOf, hm, MINUTE, live, occupied } from './Time'
 import { availableMinutes, riskScore, remaining, executionMinutes, freeDays, minutes } from './Availability'
@@ -196,7 +196,7 @@ export interface DayView {
 export function dayView(state:State,now:number,selected:string):DayView {
   const s=state.schedule,zone=s.preferences.timezone,day=selected||dateKey(now,zone)
   const a=at(day,0,zone),z=at(day,1440,zone)
-  const blocks=calendar(s,a,z)
+  const blocks=calendar(s,a,z,day<dateKey(now,zone))
   const upcoming=blocks.find(b=>ms(b.endAt)>now && b.status!=='BLOCKED')
   const due=upcoming ? Math.ceil((ms(upcoming.startAt)-now)/MINUTE) : 0
   const done=state.completions.filter(e=>!e.stepId && !e.revokedAt && e.completedAt>=a && e.completedAt<z).length
@@ -204,7 +204,7 @@ export function dayView(state:State,now:number,selected:string):DayView {
   const untimed=pendingOnDay(s,day)
   return {day,untimed,heading:[dayTitle(day),teachingWeek(s,day)].filter(Boolean).join('  ·  '),blocks,upcoming,
     countdown:upcoming?(due<=0?'进行中':duration(due)+'后开始'):'',done,
-    pending:new Set(blocks.filter(b=>b.source!=='COURSE').map(b=>b.itemId)
+    pending:new Set(blocks.filter(b=>b.source!=='COURSE' && b.status!=='COMPLETED').map(b=>b.itemId)
       .concat(untimed.filter(i=>i.kind!=='COURSE').map(i=>i.id))).size,
     available:availableMinutes(s,Math.max(a,now),z),need:day===dateKey(now,zone)?need:[],
     notes:timelineNotes(s,blocks,Math.max(a,now),z)}
@@ -221,25 +221,48 @@ export interface Cell {
   width:number
   group:string[]
   color:number
+  groupLocked:boolean
+  groupBlocked:boolean
 }
-// Pick colors once per calendar, not per occurrence. Balance the palette while
-// preserving a predictable starting hue for each course or task across weeks.
+
+// Stable per item across insertions, completions and course weeks.
 export function calendarColors(s:Snapshot):Map<string,number> {
   const result=new Map<string,number>()
-  const usage=[0,0,0,0,0,0]
-  const items=s.items.filter(i=>live(i.status)).map(i=>i.id).sort()
-  for (const id of items) {
+  for(const i of s.items) {
     let hash=0
-    for (const c of id) hash=(hash*31+c.charCodeAt(0))&0xffff
-    let color=hash%usage.length
-    for(let j=0;j<usage.length;j++) {
-      const index=(hash+j)%usage.length
-      if (usage[index]<usage[color]) color=index
-    }
-    usage[color]++
-    result.set(id,color)
+    for(const c of i.id)hash=(Math.imul(hash,31)+c.charCodeAt(0))>>>0
+    result.set(i.id,hash%6)
   }
   return result
+}
+
+export interface AxisMark {id:string;label:string;top:number;height:number;period:boolean}
+export function axisMarks(periods:Period[],cursor:number,scale:number):AxisMark[] {
+  const rows:AxisMark[]=[]
+  const bottom=1440*scale
+  const nowTop=Math.max(0,Math.min(bottom-18,cursor*scale-9))
+  function add(id:string,label:string,minute:number,period:boolean):void {
+    const height=period?14:16
+    const ideal=Math.max(0,Math.min(bottom-height,minute*scale-height/2))
+    for(const offset of period?[0,-8,8,-17,17]:[0]) {
+      const top=ideal+offset
+      if(top<0 || top+height>bottom)continue
+      if(cursor>=0 && top<nowTop+20 && top+height+2>nowTop)continue
+      if(rows.some(r=>top<r.top+r.height+2 && top+height+2>r.top))continue
+      rows.push({id,label,top,height,period})
+      break
+    }
+  }
+  for(const p of periods)add('p'+p.periodNo,'第'+p.periodNo+'节',(p.startMinute+p.endMinute)/2,true)
+  for(let h=0;h<24;h++)add('h'+h,hm(h*60),h*60,false)
+  return rows
+}
+
+export function dragOffset(start:number,end:number,edge:number,dy:number,scale:number):number {
+  const min=Math.min((end-start)*scale,19)
+  const low=edge>0?min-(end-start)*scale:-start*scale
+  const high=edge<0?(end-start)*scale-min:(1440-end)*scale
+  return Math.min(high,Math.max(low,dy)) || 0
 }
 
 export function layout(s:Snapshot,day:string,index:number,history:boolean,colors:Map<string,number>=calendarColors(s)):Cell[] {
@@ -251,7 +274,9 @@ export function layout(s:Snapshot,day:string,index:number,history:boolean,colors
   let columns=0
   const finish=():void=>{
     const ids=group.map(x=>x.block.id)
-    for (const cell of group) { cell.width=columns;cell.group=ids }
+    const blocked=group.some(v=>v.block.status==='BLOCKED')
+    const locked=group.some(v=>v.block.mobility==='LOCKED')
+    for (const cell of group) {cell.width=columns;cell.group=ids;cell.groupBlocked=blocked;cell.groupLocked=locked}
     group=[]
     columns=0
   }
@@ -262,7 +287,7 @@ export function layout(s:Snapshot,day:string,index:number,history:boolean,colors
     if (!active.length) finish()
     let col=0
     while (active.some(v=>v.column===col)) col++
-    const cell:Cell={id:block.id+'@'+day,block,day,dayNumber:index,start,end,column:col,width:1,group:[],color:colors.get(block.itemId) ?? 0}
+    const cell:Cell={id:ms(block.startAt)<a?block.id+'@'+day:block.id,block,day,dayNumber:index,start,end,column:col,width:1,group:[],groupLocked:false,groupBlocked:false,color:colors.get(block.itemId) ?? 0}
     group.push(cell)
     active.push(cell)
     cells.push(cell)

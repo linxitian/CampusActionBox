@@ -64,7 +64,7 @@ def validate_slots(p: Problem, slots: Placement):
                     "仅最后一次完整收尾允许短于最短时长。",
                 )
             window = next((j for left, right, j in u.windows if left <= a and b <= right), None)
-            check(window is not None, "时段不在可用窗口，或占用了课程、固定、锁定及保护时间。")
+            check(window is not None, "请检查可用时间，避开课程、已确定的安排和休息时段。")
             budgets[window] -= b - a
             check(budgets[window] >= 0, "超出每日任务时长。")
             busy.append((a, b))
@@ -208,7 +208,7 @@ def make_result(p: Problem, slots: Placement, status: str, warning: str = "") ->
     if any(b.status == "BLOCKED" for b in p.reserved):
         messages.append("锁定时间与其他安排重叠，已保留原位，请手动核对。")
     explanation = (
-        f"已预留课程、固定安排和休息时间。规划期内剩余工作额度 {gaps} 分钟，"
+        f"已避开课程、已确定的安排和休息时间。规划期内剩余工作额度 {gaps} 分钟，"
         f"调整 {len(ops)} 个时段，{len(missing)} 项仍需安排。"
     )
     if not solved:

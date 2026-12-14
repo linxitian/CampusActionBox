@@ -68,6 +68,7 @@ export class Model {
   @Trace quickSlot: string = ''
   @Trace quickStart: number = 0
   @Trace quickEnd: number = 0
+  guardPreferenceBack?:()=>boolean
   @Trace showSearch:boolean=false
   @Trace search: string = ''
   @Trace filter: number = 0
@@ -398,7 +399,7 @@ export class Model {
   confirm(title:string,message:string,button:string,perform:()=>void):void {
     this.ui?.showAlertDialog({title:title,message:message,
       primaryButton:{value:'返回',action:()=>{}},
-      secondaryButton:{value:button,fontColor:$r('app.color.danger'),action:perform}})
+      secondaryButton:{value:button,fontColor:$r('app.color.danger_text'),action:perform}})
   }
 
   remove(id:string,remove:boolean):void {

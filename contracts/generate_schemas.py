@@ -76,7 +76,7 @@ D['ChatTurn']=obj(dict(user={'type':'string','minLength':1,'maxLength':2000},
 HISTORY={'type':'array','items':ref('ChatTurn'),'maxItems':12}
 extend('Draft', calendar=ref('CalendarHint'), inferredWeekCount=B, planDeferred=B,
        conversation=HISTORY, wholePlan=B, replyOnly=B)
-extend('PreferenceRequest', conversation=HISTORY)
+extend('PreferenceRequest', conversation=HISTORY, referenceAt=T)
 extend('PreferenceResult', conversation=HISTORY)
 extend('Preferences', bufferMinutes=integer(0, 180), maxSessionMinutes=integer(1, 1440),
        defaultSplittable=B)
@@ -105,6 +105,13 @@ api['paths']['/ai/import/analyze']['post']['requestBody']['content']['multipart/
 endpoint('/ai/task/breakdown','breakdown','BreakdownRequest','BreakdownResult')
 endpoint('/ai/task/estimate','estimate','EstimateRequest','EstimateResult')
 endpoint('/ai/draft/refine','refineDraft','RefineRequest','Draft')
+# Standard JSON remains the default. Streaming clients explicitly opt in via Accept.
+api['paths']['/ai/import/analyze']['post']['responses']['200']['content']['application/x-ndjson']={
+    'schema':{'type':'string','description':'UTF-8 JSON objects separated by LF. Zero or more stage frames followed by one result or error.'},
+    'x-ndjson-frame-schema':{'oneOf':[
+        obj(dict(type=en('stage'),stage=en('RECOGNIZING','UNDERSTANDING','ORGANIZING','PLANNING','DONE'),message=S)),
+        obj(dict(type=en('result'),draft=ref('Draft'))),
+        obj(dict(type=en('error'),error=ref('Error')))]}}
 endpoint('/ai/preferences/parse','parsePreferences','PreferenceRequest','PreferenceResult')
 endpoint('/schedule/plan','plan','PlanRequest','PlanResult')
 endpoint('/schedule/replan','replan','PlanRequest','PlanResult')

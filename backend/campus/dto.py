@@ -291,6 +291,7 @@ class PreferenceRequest(Wire):
     text: Annotated[str, Field(min_length=1)]
     current: Preferences
     conversation: list[ChatTurn] | None = None
+    referenceAt: AwareDatetime | None = None
 
 class PreferenceResult(Wire):
     proposed: Preferences

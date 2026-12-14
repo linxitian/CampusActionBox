@@ -204,7 +204,7 @@ export struct ImportPage {
           }.width('100%').padding(15).backgroundColor(CARD).borderRadius(18)
           this.photos()
           if (this.expandedFor===this.flow.record.id || this.reference) {
-            EntryField({label:'原通知发布时间（可选）',hint:'年-月-日 时:分',value:this.reference,
+            EntryField({picker:'stamp',label:'原通知发布时间（可选）',hint:'年-月-日 时:分',value:this.reference,
               change:(v:string)=>{
                 if(v!==this.reference) {
                   this.flow.reference(v)

@@ -27,13 +27,14 @@ from ..dto import (
     Step,
 )
 from ..boundary import stale
-from ..scheduler.timebox import check
+from ..scheduler.timebox import check, zone
 from ..scheduler.ordering import topology
 from .semantics import (
     uid,
     issue,
     session,
     preferences,
+    scoped_preferences,
     duration,
     breakdown,
     allocate,
@@ -1059,7 +1060,10 @@ def refine(previous: Draft, s: Snapshot, patch: Refinement, instruction: str) ->
     extras = _extra_entries(d)
     if patch.temporary:
         previous_preferences = d.temporaryPreferences or s.preferences
-        proposed, messages = preferences(previous_preferences, patch.temporary)
+        scoped = scoped_preferences(
+            patch.temporary, instruction, s.now.astimezone(zone(s.preferences.timezone)).date()
+        )
+        proposed, messages = preferences(previous_preferences, scoped)
         # Models sometimes include an empty optional patch with unrelated field edits.
         if proposed != previous_preferences:
             d.temporaryPreferences = proposed if proposed != s.preferences else None

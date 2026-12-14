@@ -7,7 +7,7 @@ import {
   Item, Step, Draft, DraftOperation, CourseRule, Ambiguity, Unscheduled, DeleteDraftObject,
   UpsertCourseException, PendingCourse, Period
 } from '../domain/Contracts'
-import { onlyUntimed, changeSlot, draftSteps, draftRules, draftBlocks, drop, targetId, DiffRow } from '../domain/Draft'
+import { onlyUntimed, changeSlot, draftSteps, draftRules, draftBlocks, drop, targetId, cardContent, DiffRow } from '../domain/Draft'
 import { guidanceFor, courseHint, weekHint, timeHint, previewTerms } from '../domain/Pending'
 import { ms, hm, periodLabel, teachingWeeks } from '../domain/Time'
 import { dateTime, timeLabel, localInput, parseTime, duration, DAYS, reasonText } from '../domain/Views'
@@ -114,7 +114,7 @@ export struct Preview {
   periodTimes():string {
     return (this.viewDraft.calendar?.periods ?? []).map((p:Period)=>'第'+p.periodNo+'节 '+hm(p.startMinute)+'–'+hm(p.endMinute)).join('　')
   }
-  edited(id:string):boolean {return this.flow.highlights.some(s=>s.includes(id))}
+  edited(id:string):boolean {return this.flow.highlights.includes(id)}
   editor(i:Item,child:string=''):void {this.vm.go('editDraft',i.id,child)}
   editTime(r:DiffRow):void {
     this.selected=r.id
@@ -238,9 +238,7 @@ export struct Preview {
   }
 
   rowKey(i:Item):string {
-    const draft=this.viewDraft
-    return i.id+'-'+draft.draftRevision+'-'+JSON.stringify(i)+JSON.stringify(draftSteps(draft,i.id))+JSON.stringify(draftRules(draft,i.id))+
-      JSON.stringify(draftBlocks(draft,i.id))+JSON.stringify(draft.ambiguities.filter(q=>q.targetId===i.id))
+    return i.id+'-'+cardContent(this.viewDraft,i.id)
   }
 
   @Builder
@@ -255,9 +253,13 @@ export struct Preview {
           }
         }.layoutWeight(1)
       }.width('100%').padding(15).backgroundColor(TINT).borderRadius(18)
-      if (this.viewDraft.calendar && this.flow.items.some(i=>i.kind==='COURSE')) {
+      if (this.flow.items.some(i=>i.kind==='COURSE' && (!!this.viewDraft.calendar || !!i.pendingCourses?.length))) {
         Column({space:7}) {
-          Text('学期与节次').fontColor(TEXT).fontWeight(FontWeight.Bold).fontSize(16).width('100%')
+          Row() {
+            Text('学期与节次').fontColor(TEXT).fontWeight(FontWeight.Bold).fontSize(16).layoutWeight(1)
+            Button('编辑').height(44).fontColor(INK).fontSize(15).backgroundColor(TINT)
+              .onClick(()=>this.vm.go('editCalendar'))
+          }.width('100%')
           Text((this.viewDraft.calendar?.week1Monday?'第一周周一 '+this.viewDraft.calendar?.week1Monday:'开学日期待补')+
             (this.viewDraft.calendar?.weekCount?' · '+(this.viewDraft.inferredWeekCount?'按课表暂取 ':'共 ')+this.viewDraft.calendar?.weekCount+' 周':''))
             .fontSize(14).fontColor(INK).width('100%')
@@ -267,9 +269,11 @@ export struct Preview {
           Text('确认时与本次课程一起保存').fontSize(12).fontColor(SUB).width('100%')
         }.padding(16).width('100%').backgroundColor(CARD).borderRadius(18)
       }
-      if (!this.viewDraft.operations.length && !this.viewDraft.plan && this.flow.record.text.trim() &&
-        !this.flow.record.images.length && !this.viewDraft.ambiguities.length) {
-        MainButton({label:'按原文导入为日程',secondary:true,press:()=>this.flow.simple()})
+      if (!this.viewDraft.operations.length && !this.viewDraft.plan && !this.flow.blocked &&
+        !this.flow.record.supplement && !this.flow.record.manualPlan &&
+        (this.flow.record.text.trim() || this.flow.record.images.length)) {
+        MainButton({label:this.flow.record.images.length?'保留原图，直接导入日程':'按原文导入为日程',
+          secondary:true,press:()=>this.flow.simple()})
       }
       if ((this.viewDraft.plan?.horizonDays ?? 7)>7) {
         Text('七天内空档不足，已将本次规划扩展至未来 30 天。').fontSize(14).fontColor(INK).width('100%')
@@ -324,8 +328,8 @@ export struct Preview {
                 }
               }.width('100%')
               if (this.selected===r.id) {
-                EntryField({label:'开始',value:this.from,change:(v:string)=>{this.from=v}})
-                EntryField({label:'结束',value:this.to,change:(v:string)=>{this.to=v}})
+                EntryField({picker:'stamp',label:'开始',value:this.from,change:(v:string)=>{this.from=v}})
+                EntryField({picker:'stamp',label:'结束',value:this.to,change:(v:string)=>{this.to=v}})
                 MainButton({label:'保存时间',secondary:true,press:()=>this.saveTime()})
               }
             }.padding({top:10,bottom:10}).width('100%')

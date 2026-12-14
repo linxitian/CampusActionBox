@@ -1694,6 +1694,10 @@
             "$ref": "#/$defs/ChatTurn"
           },
           "maxItems": 12
+        },
+        "referenceAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": [

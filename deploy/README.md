@@ -9,7 +9,7 @@
 1. 只在部署主机创建 `deploy/backend.env`，权限设为 600，按 `backend/.env.example` 填写所需值。也可用 `CAB_ENV_FILE` 指向宿主机的专用配置。禁止把本机调试配置、模型密钥、令牌或签名文件加入镜像。
 2. 模型使用 HTTPS 兼容接口，`AI_BASE_URL` 为追加 `/chat/completions` 前的根地址。填写 `AI_TEXT_MODEL` 和确实支持图文理解的 `AI_VISION_MODEL`。上线前核对模型价格、图片支持和数据保留协议。
 3. 为单用户生成独立、高熵的短期 `DEV_ACCESS_TOKEN`。配置 `ACCESS_TOKEN_EXPIRES_AT` 为含时区偏移的 ISO 8601 有效期，建议数小时内到期。Compose 强制使用 production 模式。缺少有效期会拒绝业务接口，过期返回 401。轮换时替换服务端环境、重新创建 API 容器，再在客户端更新令牌。当前实现为单服务单令牌，不具备多租户账号和自动续签功能。
-4. 服务默认每分钟 60 个受保护请求，单进程求解并发 2，模型调用并发 3。可用 `REQUESTS_PER_MINUTE`、`SOLVER_CONCURRENCY`、`AI_TIMEOUT_SECONDS` 调整。单次最多五张静态 JPEG、PNG 或 WebP，每张最多 10 MiB，JSON 最多 3 MiB。代理请求体上限 56 MB，容器临时文件在受限 tmpfs。关闭访问日志，避免代理、日志采集器和调试器记录 Authorization、草稿或正文。
+4. 服务在认证前按每个直接来源每分钟最多 `max(30, 2 × REQUESTS_PER_MINUTE)` 次限流，反向代理可能共享该额度。认证后默认每分钟 60 个受保护请求，单进程求解并发 2，模型调用并发 3。可用 `REQUESTS_PER_MINUTE`、`SOLVER_CONCURRENCY`、`AI_TIMEOUT_SECONDS` 调整。单次最多五张静态 JPEG、PNG 或 WebP，每张最多 10 MiB，JSON 最多 3 MiB。代理请求体上限 56 MB，API 容器限制为 2 个 CPU、2 GiB 内存和 256 MiB 临时文件，代理为 1 个 CPU、256 MiB 内存和 64 MiB 临时文件。Caddy 为当前域名设置一年 HSTS，按帧转发 NDJSON 进度。关闭访问日志，避免代理、日志采集器和调试器记录 Authorization、草稿或正文。
 5. 在部署主机设置 `CAB_DOMAIN` 为实际域名后，从根目录验证配置并启动。不要把插值后的完整配置输出到公开日志。
 
 ```sh

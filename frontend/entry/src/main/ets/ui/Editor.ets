@@ -85,7 +85,7 @@ export struct Editor {
 
   @Builder
   input(label:string,key:string,value:string,hint:string='',numeric:boolean=false) {
-    EntryField({label:label,value:value,hint:hint,numeric:numeric,change:(v:string)=>this.set(key,v)})
+    EntryField({label:label,value:value,hint:hint,numeric:numeric,picker:['deadline','earliest','start','end'].includes(key)?'stamp':'',change:(v:string)=>this.set(key,v)})
   }
   @Builder
   courseFields() {
@@ -178,7 +178,7 @@ export struct Editor {
           EntryField({label:'理想分钟',value:this.f.preferred,numeric:true,change:(s:string)=>this.set('preferred',s)}).layoutWeight(1)
           EntryField({label:'最长分钟',value:this.f.max,numeric:true,change:(s:string)=>this.set('max',s)}).layoutWeight(1)
         }.width('100%')
-        EntryField({label:'可执行时间（每行一段，选填）',value:this.f.windows,multiline:true,
+        EntryField({picker:'windows',label:'可执行时间（每行一段，选填）',value:this.f.windows,multiline:true,
           hint:'年-月-日 时:分 ~ 年-月-日 时:分',change:(s:string)=>this.set('windows',s)})
       }
     }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)

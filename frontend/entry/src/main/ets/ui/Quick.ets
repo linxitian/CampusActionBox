@@ -110,7 +110,7 @@ export struct Quick {
   @Builder
   timeField(start:boolean) {
     Row({space:4}) {
-      EntryField({label:start?'开始时间':this.form.slot || this.form.assign?'结束时间':'结束时间（可留空）',value:start?this.form.start:this.form.end,
+      EntryField({picker:'stamp',label:start?'开始时间':this.form.slot || this.form.assign?'结束时间':'结束时间（可留空）',value:start?this.form.start:this.form.end,
         change:(v:string)=>this.update((f:QuickValues)=>{
           if(start)f.start=v
           else f.end=v
@@ -130,6 +130,9 @@ export struct Quick {
         }
         Text(this.block?this.course?'调整本次课程':'编辑安排':'新增安排')
           .fontColor(TEXT).fontWeight(FontWeight.Bold).fontSize(23).layoutWeight(1)
+        Button('保存').fontSize(16).fontColor(INK).height(48).backgroundColor(Color.Transparent)
+          .enabled(!this.working && (!!this.form.title.trim() || !!this.form.assign))
+          .accessibilityText('保存安排').onClick(()=>this.save())
         IconButton({icon:$r('app.media.ic_close'),label:'关闭',press:()=>{this.vm.showQuick=false}})
       }.width('100%')
       Scroll() {
@@ -175,7 +178,7 @@ export struct Quick {
             if(this.more) {
               EntryField({label:'提醒提前分钟（-1 关闭）',hint:'跟随设置',value:this.form.lead,
                 change:(v:string)=>this.update((f:QuickValues)=>{f.lead=v})})
-              EntryField({label:'截止时间（选填）',hint:'年-月-日 时:分',value:this.form.due,
+              EntryField({picker:'stamp',label:'截止时间（选填）',hint:'年-月-日 时:分',value:this.form.due,
                 change:(v:string)=>this.update((f:QuickValues)=>{f.due=v})})
               EntryField({label:'备注',hint:'选填',value:this.form.text,multiline:true,
                 change:(v:string)=>this.update((f:QuickValues)=>{f.text=v})})
