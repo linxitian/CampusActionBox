@@ -161,7 +161,7 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
   const s=state.schedule,p=s.preferences
   const item=(d?draftItems(d):s.items).find(i=>i.id===f.id)
   requireRule(item && live(item.status),'事项已变化')
-  requireRule(f.title.trim().length>0,'请输入名称')
+  requireRule(!f.stepId || f.title.trim().length>0,'请输入步骤名称')
   const steps=(d?draftSteps(d,f.id):s.steps.filter(t=>t.itemId===f.id)).filter(t=>t.status!=='CANCELLED')
   if (f.stepId) {
     let step=steps.find(x=>x.id===f.stepId)
@@ -189,7 +189,7 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
       for(const id of f.predecessors) s.dependencies.push({predecessorId:id,successorId:f.stepId})
     }
   } else {
-    item.title=f.title.trim()
+    item.title=f.title.trim() || item.title
     item.description=f.description
     if(item.kind!=='COURSE' || (d?draftRules(d,item.id):s.courseRules.filter(r=>r.itemId===item.id)).length+
       (item.pendingCourses?.length ?? 0)<=1)item.location=f.location.trim() || null
@@ -274,6 +274,9 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
 
 export function deletePart(state: State,f:Fields,now:number,d?:Draft):void {
   if (d) {
+    const op=d.operations.find(o=>o.op==='UPSERT_STEP' && (o as UpsertStep).value.id===f.stepId)
+    if(op?.expectedRevision!=null)d.operations.push({op:'DELETE_OBJECT',targetId:f.stepId,targetType:'STEP',
+      expectedRevision:op.expectedRevision})
     d.operations=d.operations.filter(o=>!(o.op==='UPSERT_STEP' && (o as UpsertStep).value.id===f.stepId))
     d.dependencies=d.dependencies.filter(e=>e.predecessorId!==f.stepId && e.successorId!==f.stepId)
     const item=draftItems(d).find(i=>i.id===f.id)

@@ -1,4 +1,6 @@
 import { setActual, eraseHistory } from '../domain/Lifecycle'
+import { ImportFlow } from '../app/ImportFlow'
+import { workItems, planSummary } from '../domain/Dialogue'
 import { numberField } from '../domain/Editor'
 import { Model, Route, action } from '../app/Model'
 import { title, dateTime, dayTitle, timeLabel, reasonText, duration, tasks, md } from '../domain/Views'
@@ -175,7 +177,53 @@ export struct History {
 export struct Plan {
   @Require @Param vm:Model
   @Require @Param route:Route
-  @Event propose:()=>void=()=>{}
+  @Require @Param flow:ImportFlow
+  @Event propose:(ids:string[],text:string)=>void=()=>{}
+  @Local included:string[]=[]
+  @Local wish:string=''
+  @Local choose:boolean=false
+  @Computed
+  get options():Item[] {
+    return workItems(this.vm.data).filter(i=>i.pendingTime && i.pendingTime.startMinute===null &&
+      !this.vm.data.options.hiddenPending?.includes(i.id))
+  }
+  @Computed
+  get readyCount():number {return workItems(this.vm.data).filter(i=>!i.pendingTime).length}
+  toggle(id:string):void {
+    this.included=this.included.includes(id)?this.included.filter(v=>v!==id):this.included.concat([id])
+  }
+  @Builder
+  assistant() {
+    Column({space:10}) {
+      Row({space:8}) {
+        Image($r('app.media.spark')).width(28).height(28)
+        Text('AI 自动规划').fontSize(18).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1)
+        Text((this.readyCount+this.included.length)+' 项参与').fontSize(13).fontColor(INK)
+      }.width('100%')
+      Text('自动拆解任务并估时，保留已有步骤。按先后顺序避开上课、休息和固定安排，先预览再应用。')
+        .fontColor(SUB).fontSize(14).lineHeight(21).width('100%')
+      if (this.options.length) {
+        Row() {
+          Text('选择时间未定的任务').layoutWeight(1).fontColor(INK).fontSize(15)
+          Text(this.included.length+' / '+this.options.length).fontSize(13).fontColor(SUB)
+          Glyph({icon:$r('app.media.ic_next'),tint:SUB,px:16}).rotate({angle:this.choose?90:0})
+        }.height(42).width('100%').onClick(()=>{this.choose=!this.choose})
+        if(this.choose || !this.readyCount) {
+          ForEach(this.options,(i:Item)=>{
+            Row({space:10}) {
+              Text(i.title).fontSize(15).fontColor(TEXT).maxLines(2).layoutWeight(1)
+              if(i.estimatedMinutes) {Text(duration(i.estimatedMinutes)).fontSize(13).fontColor(SUB)}
+              Checkbox().select(this.included.includes(i.id)).onChange((v:boolean)=>{
+                if(v!==this.included.includes(i.id))this.toggle(i.id)
+              })
+            }.width('100%').constraintSize({minHeight:44})
+          },(i:Item)=>i.id+'-'+i.revision)
+        }
+      }
+      EntryField({label:'本次要求（可选）',hint:'例如 今天晚上休息，优先写报告',value:this.wish,
+        change:(v:string)=>{this.wish=v}})
+    }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
+  }
   @Computed
   get period():number {return this.vm.data.lastPlan?.horizonDays ?? 7}
   @Computed
@@ -214,7 +262,9 @@ export struct Plan {
             Text('每日最多 '+duration(this.vm.schedule.preferences.maxDailyTaskMinutes)+'，任务之间休息 '+
               this.vm.schedule.preferences.breakMinutes+' 分钟。').fontSize(14).fontColor(SUB).width('100%')
           }.backgroundColor(TINT).width('100%').borderRadius(20).padding(16)
+          if(this.options.length || this.readyCount) {this.assistant()}
           if (this.vm.data.lastPlan) {
+            Text(planSummary(this.vm.data.lastPlan)).fontColor(INK).fontSize(15).width('100%')
             Text(this.vm.data.lastPlan?.explanation ?? '').fontColor(TEXT).fontSize(15).width('100%')
             ForEach(this.vm.data.lastPlan?.warnings ?? [],(w:string)=>{Text(w).fontColor(DANGER).fontSize(14)})
           }
@@ -222,7 +272,7 @@ export struct Plan {
             SectionTitle({title:'待安排',small:true})
             Column() {
               ForEach(this.pending,(v:Unscheduled)=>{
-                MenuLine({title:this.vm.item(v.itemId)?.title ?? '',detail:duration(v.remainingMinutes)+' · '+reasonText(v.reason),
+                MenuLine({title:this.vm.schedule.steps.find(x=>x.id===v.stepId)?.title ?? this.vm.item(v.itemId)?.title ?? '',detail:duration(v.remainingMinutes)+' · '+reasonText(v.reason),
                   icon:$r('app.media.ic_clock'),press:()=>this.vm.go('detail',v.itemId)})
               },(v:Unscheduled)=>v.itemId+'-'+v.stepId+'-'+v.remainingMinutes+'-'+v.reason)
             }.width('100%').backgroundColor(CARD).borderRadius(18)
@@ -236,8 +286,9 @@ export struct Plan {
           },(b:Block)=>b.id+'-'+b.revision)
         }.width('100%').padding({left:20,right:20,bottom:24})
       }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
-      if (this.vm.schedule.items.some(i=>live(i.status) && (i.kind==='PROJECT'||i.kind==='FLEXIBLE'))) {
-        MainButton({label:'预览新的整体规划',press:()=>this.propose()}).padding(16)
+      if (this.options.length || this.readyCount) {
+        MainButton({label:this.flow.busy || '生成规划预览',loading:!!this.flow.busy,
+          active:!!this.readyCount || !!this.included.length,press:()=>this.propose(this.included,this.wish)}).padding(16)
       }
     }.width('100%').height('100%').backgroundColor(BG)
   }

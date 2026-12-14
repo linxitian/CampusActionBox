@@ -13,9 +13,11 @@ root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
 parser.add_argument("--device", required=True)
 parser.add_argument("--port", type=int, default=18733)
-parser.add_argument("--qa", action="store_true")
+variants = parser.add_mutually_exclusive_group()
+variants.add_argument("--qa", action="store_true")
+variants.add_argument("--checks", action="store_true")
 args = parser.parse_args()
-bundle = "com.linxitian.campusactionbox" + (".qa" if args.qa else "")
+bundle = "com.linxitian.campusactionbox" + (".qa" if args.qa else ".checks" if args.checks else "")
 hdc = ["hdc", "-t", args.device]
 port = f"tcp:{args.port}"
 

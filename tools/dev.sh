@@ -9,15 +9,15 @@ product="${CAB_PRODUCT:-default}"
 port="${CAB_PORT:-18733}"
 bundle=com.linxitian.campusactionbox
 case "$product" in
-  qa) bundle="$bundle.qa" ;;
+  qa|checks) bundle="$bundle.$product" ;;
   default) ;;
-  *) echo "CAB_PRODUCT must be default or qa" >&2; exit 2 ;;
+  *) echo "CAB_PRODUCT must be default, qa or checks" >&2; exit 2 ;;
 esac
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || { echo "Invalid CAB_PORT" >&2; exit 2; }
 if [[ "$action" == help || "$action" == --help ]]; then
   echo "Usage: tools/dev.sh server | verify | build | install <hdc-target> | connect <hdc-target>"
   echo "Set STUDIO to the DevEco Studio Contents directory if the tools are not on PATH."
-  echo "CAB_PRODUCT=qa selects a separate app, CAB_PORT defaults to 18733."
+  echo "CAB_PRODUCT=qa or checks selects a separate app, CAB_PORT defaults to 18733."
   exit 0
 fi
 if [[ ! -x "$py" ]]; then
@@ -67,7 +67,7 @@ fi
 "${device_cmd[@]}" shell aa start -a EntryAbility -b "$bundle"
 sleep 2
 args=(--device "$device" --port "$port")
-if [[ "$product" == qa ]]; then args+=(--qa); fi
+if [[ "$product" != default ]]; then args+=("--$product"); fi
 "$py" -B tools/connect_emulator.py "${args[@]}"
 "${device_cmd[@]}" shell aa force-stop "$bundle"
 sleep .8

@@ -1,3 +1,4 @@
+import { nonempty, readRecord } from '../domain/SavedDrafts'
 import { prepareRestore, unpack } from '../domain/Backup'
 import { copy, emptyState, usageFor } from '../domain/State'
 import type { Action, Change, DraftRecord, Reminder, State, Work } from '../domain/State'
@@ -159,8 +160,13 @@ export class Repository {
   }
 
   async drafts():Promise<DraftRecord[]> {
-    const rows=await this.db.rows("SELECT draft_json FROM import_drafts WHERE status IN ('PENDING','READY','FAILED') ORDER BY updated_at DESC")
-    return rows.map(r=>JSON.parse(String(r.draft_json)) as DraftRecord)
+    const rows=await this.db.rows("SELECT draft_json FROM import_drafts WHERE status IN ('PENDING','READY','FAILED') ORDER BY updated_at DESC,rowid DESC")
+    return rows.map(r=>readRecord(String(r.draft_json))).filter(nonempty)
+  }
+
+  async getDraft(id:string):Promise<DraftRecord|undefined> {
+    const row=(await this.db.rows("SELECT draft_json FROM import_drafts WHERE id=? AND status IN ('PENDING','READY','FAILED')",[id]))[0]
+    return row?readRecord(String(row.draft_json)):undefined
   }
 
   saveDraft(input:DraftRecord,previousVersion:number):Promise<void> {

@@ -1,5 +1,5 @@
 import type { CalendarHint, CourseRule, Draft, Item, PendingCourse, PendingTime, Semester,
-  Snapshot, UpsertCourseRule, UpsertItem } from './Contracts'
+  Snapshot, UpsertCourseRule, UpsertItem, DraftOperation } from './Contracts'
 import type { State } from './State'
 import { copy, newItem } from './State'
 import { dateKey, hm, inDay, live, minuteOf, ms, periodLabel, teachingWeeks } from './Time'
@@ -158,10 +158,15 @@ export function pendingOnDay(s:Snapshot,day:string):Item[] {
 }
 
 export function partialDraft(state:State,items:Item[],id:string):Draft {
-  const operations:UpsertItem[]=items.map(i=>({op:'UPSERT_ITEM',value:copy(i),expectedRevision:i.revision}))
+  const operations:DraftOperation[]=items.map(i=>({op:'UPSERT_ITEM',value:copy(i),expectedRevision:i.revision}))
+  const parents=new Set(items.filter(i=>['FLEXIBLE','PROJECT'].includes(i.kind)).map(i=>i.id))
+  const steps=state.schedule.steps.filter(v=>parents.has(v.itemId) && v.status!=='CANCELLED')
+  const stepIds=new Set(steps.map(v=>v.id))
+  for (const x of steps)operations.push({op:'UPSERT_STEP',value:copy(x),expectedRevision:x.revision})
   const keys=new Set(items.flatMap(i=>(i.pendingCourses ?? []).map(r=>r.semesterId)).filter(k=>!!k))
   const d:Draft={id,baseRevision:state.schedule.revision,draftRevision:1,operations,
-    dependencies:[],dependencyReplaceItemIds:[],ambiguities:[],plan:null,summary:'补充日程信息'}
+    dependencies:copy(state.schedule.dependencies.filter(e=>stepIds.has(e.predecessorId) && stepIds.has(e.successorId))),
+    dependencyReplaceItemIds:Array.from(new Set(steps.map(v=>v.itemId))),ambiguities:[],plan:null,summary:'补充日程信息'}
   const hint=state.schedule.pendingCalendars?.find(t=>keys.has(t.id))
   if (hint && keys.size===1) d.calendar=copy(hint)
   return d

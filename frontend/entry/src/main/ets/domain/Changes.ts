@@ -5,7 +5,36 @@ import { requireRule } from './Rules'
 import { endSlots, reopen } from './Lifecycle'
 import { iso, ms, occupied } from './Time'
 
+interface StepOrder {
+  itemId:string
+  ids:string[]
+}
+
+function orders(rows:Step[],other:Step[]):StepOrder[] {
+  function grouped(steps:Step[]):Map<string,string[]> {
+    const groups=new Map<string,string[]>()
+    for(const step of steps) {
+      let ids=groups.get(step.itemId)
+      if(!ids) {
+        ids=[]
+        groups.set(step.itemId,ids)
+      }
+      ids.push(step.id)
+    }
+    return groups
+  }
+  const a=grouped(rows),b=grouped(other)
+  const keys=new Set([...a.keys(),...b.keys()])
+  const output:StepOrder[]=[]
+  for(const itemId of keys) {
+    const list=a.get(itemId) ?? []
+    if (!equal(list,b.get(itemId) ?? [])) output.push({itemId,ids:list})
+  }
+  return output
+}
+
 export interface Delta {
+  stepOrder?:StepOrder[]
   items: Item[]
   steps: Step[]
   blocks: Block[]
@@ -86,7 +115,7 @@ export function delta(a: State,b: State,action:Action):Delta {
     if (a.deleted[i.id]) deleted[i.id]=a.deleted[i.id]
     if (a.sourceIds[i.id]) sourceIds[i.id]=a.sourceIds[i.id]
   }
-  return {items,steps:diff(x.steps,y.steps),blocks:diff(x.blocks,y.blocks),courseRules:diff(x.courseRules,y.courseRules),
+  return {items,stepOrder:orders(x.steps,y.steps),steps:diff(x.steps,y.steps),blocks:diff(x.blocks,y.blocks),courseRules:diff(x.courseRules,y.courseRules),
     courseExceptions:diff(x.courseExceptions,y.courseExceptions),semesters:diff(x.semesters,y.semesters),
     pendingCalendars:diff(x.pendingCalendars ?? [],y.pendingCalendars ?? []),
     dependencies:x.dependencies.filter(d=>!y.dependencies.some(o=>equal(o,d))),
@@ -153,7 +182,18 @@ export function compensate(state:State,change:Change,action:Action):void {
     if (prev.sourceIds[i.id]) state.sourceIds[i.id]=prev.sourceIds[i.id]
     else delete state.sourceIds[i.id]
   }
+  for (const row of next.stepOrder ?? []) {
+    if(!createdIds.has(row.itemId))requireRule(equal(s.steps.filter(x=>x.itemId===row.itemId).map(x=>x.id),row.ids),
+      '步骤顺序后来有变化，无法直接撤销')
+  }
   s.steps=reverse(s.steps,prev.steps,next.steps.filter(v=>!createdIds.has(v.itemId)))
+  for(const row of prev.stepOrder ?? []) {
+    if(createdIds.has(row.itemId))continue
+    const ordered=row.ids.map(id=>s.steps.find(x=>x.id===id)!)
+    requireRule(ordered.every(v=>!!v),'无法恢复原步骤顺序')
+    let n=0
+    s.steps=s.steps.map(x=>x.itemId===row.itemId?ordered[n++]:x)
+  }
   // Also remove rules for newly imported courses. A new term may be undone with them.
   s.courseRules=reverse(s.courseRules,prev.courseRules,next.courseRules)
   s.pendingCalendars=reverse(s.pendingCalendars ?? [],prev.pendingCalendars ?? [],next.pendingCalendars ?? [])

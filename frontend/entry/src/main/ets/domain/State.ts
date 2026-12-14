@@ -1,4 +1,5 @@
-import type { Snapshot, DailyUsage, Preferences, AvailabilityRule, Item, SessionPolicy, PlanResult, Draft, Block } from './Contracts'
+import type { ChatTurn, Snapshot, DailyUsage, Preferences, AvailabilityRule, Item, SessionPolicy, PlanResult, Draft, Block } from './Contracts'
+import type { DiffRow } from './Draft'
 import { iso, deviceZone, DAY, dateKey, ms, live } from './Time'
 
 export interface Completion {
@@ -60,8 +61,14 @@ export interface Options {
   termId: string
 }
 
+export interface ChatThread {
+  key:string
+  turns:ChatTurn[]
+}
+
 export interface State {
   schedule: Snapshot
+  threads?:ChatThread[]
   completions: Completion[]
   sources: Source[]
   sourceIds: Record<string, string>
@@ -81,6 +88,9 @@ export interface LastInput {
 }
 
 export interface DraftRecord {
+  previewRows?:DiffRow[]
+  referenceText?:string
+  pendingInstruction?:string
   manualPlan?:boolean
   supplement?:boolean
   keepSourceImage?:boolean

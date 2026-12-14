@@ -1,5 +1,30 @@
 # 校园行动箱 · 本机验收记录
 
+## 2026-12-14 · 草稿恢复、信息补全与分步规划
+
+使用现有 Mate 90 Pro 模拟器，在独立应用中录入合成数据。以下图片来自该次运行。测试完成后移除临时应用，已有主应用和两个调试副本分别增量更新。
+
+| 验收路径 | 实际观察 | 证据 |
+|---|---|---|
+| 暂存两份同名日程 | 从 AI 导入下方的栏目交替打开。东厅一份保留修改后的地点、提前 15 分钟提醒、两轮对话和未发送文字。北门一份保留次日 10:00–11:00 的时段 | [原栏目](evidence/drafts-inline.jpg) · [东厅](evidence/drafts-east.jpg) · [对话](evidence/drafts-chat.jpg) · [北门](evidence/drafts-north.jpg) |
+| 独立确认 | 保存北门一份后，另一份仍显示原预览，明确点更新才重新核对。打开组会补全页后直接退出，草稿数仍为 1 | [待核对](evidence/drafts-refresh.jpg) · [剩余草稿](evidence/drafts-one-left.jpg) |
+| 纯文字输入 | 不识别，暂存两份输入，切换时分别恢复还书和整理笔记的原文 | [输入列表](evidence/drafts-text.jpg) · [第一份](evidence/draft-text-first.jpg) · [第二份](evidence/draft-text-second.jpg) |
+| 只有任务标题 | 原文直接导入「制作校园社团招新短片」，选择自动规划得到 6 步、12 个时段。整体规划中临时避开 14:00–16:00，预览列出 4 处移动 | [自动拆解](evidence/plan-from-title.jpg) · [规划差异](evidence/plan-avoid.jpg) |
+| 修改后重启 | 两小时报告拆成 5 步。仅追问原因未改变规划。将第 2 步拆为两步各 15 分钟，暂存后重启，保留 6 步、6 个时段、3 轮对话，依赖和总时长一致 | [原方案](evidence/plan-original.jpg) · [解释](evidence/plan-explained.jpg) · [暂存](evidence/drafts-steps.jpg) · [重开](evidence/plan-edited.jpg) |
+| 列表复用 | 首次导入时发现任务列表错行，修复后插入临期任务并切换筛选，5 项均对应正确详情，报告可展开全部 6 步 | [重排后](evidence/tasks-sorted.jpg) · [详情](evidence/task-saved.jpg) · [步骤](evidence/tasks-expanded.jpg) · [应用内提醒](evidence/reminders-steps.jpg) |
+| 缺少学期 | 未配置学期时可确认。输入本周第 15 周、共 18 周和 4 节的规律，得到 9 月 7 日第一周周一。大学物理不同周次教师分别保留，英语同步进入第 15 周课表 | [缺少学期](evidence/missing-term.jpg) · [补充后](evidence/term-supplied.jpg) · [课表](evidence/term-applied.jpg) |
+| 只有起点 | 15:30 的组会在周视图以标记显示。另一组用例忽略补全、恢复，再补全到 16:15，日视图显示完整区间 | [开始标记](evidence/start-point.jpg) · [已忽略](evidence/ignored-info.jpg) · [完整时段](evidence/event-filled.jpg) |
+| 初始设置 | 干净首次启动提供可跳过引导。保存 4 小时、45 分钟、5 分钟，重新进入时数值与高亮一致 | [引导设置](evidence/setup-choice.jpg) |
+
+### 本轮结果
+
+- `tools/dev.sh verify` 退出 0，契约校验、后端 66 项、客户端 54 项与 SDK 严格类型检查通过。临时服务部署冒烟测试通过。真实模型默认图文测试和 `dialogue partial replan` 均退出 0，重排来源为 ASSISTED。
+- default、qa、checks 三份 HAP 各 58 个条目，均通过标识、入口、卡片、SQL 和配置凭据扫描。原模拟器覆盖安装并启动成功。三个应用的数据目录彼此独立。
+- 主包为 3,122,711 字节，SHA-256 为 `ed0f1f4ef80c8d6c09c1159cdc0a77083b4b81d2c28ea5d68f21b897c46edd58`。
+- 仍有 SDK 异常处理、摘要算法设备能力和剪贴板权限提示，未新增常驻剪贴板权限。旧通知发布时间改为直接读取当前草稿，已通过数据库回读测试和重新编译，未在用户数据上重演。旧版未持久化的内容无法凭空恢复。此轮未验证系统代理推送或真机高刷新率。
+
+## 2026-12-13 · 初次验收存档
+
 记录日期为 2026-12-13，时区 Asia/Shanghai。环境为现有 Apple Silicon Mac、DevEco Studio 26.0.0、HarmonyOS SDK 26.0.0.105 和 Mate 90 Pro 模拟器，系统 7.0.0.107，1280 × 2832，560 dpi。截图来自运行中的应用。业务样本由测试构造，模型请求使用真实服务。不同截图对应不同测试时刻和开发阶段。
 
 ## 可直接体验的主包

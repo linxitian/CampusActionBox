@@ -12,6 +12,7 @@ import {
 @ComponentV2
 export struct Today {
   @Require @Param vm:Model
+  @Require @Param beginImport:()=>void
   @Computed
   get untimed():Item[] {return pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending)}
   @Local scrollY:number=0
@@ -152,7 +153,7 @@ export struct Today {
     }.width('100%').padding({left:20,right:16,top:14,bottom:14}).borderRadius(20)
     .border({width:1,color:'#7CFFFFFF'})
     .linearGradient({angle:106,colors:[[$r('app.color.frost'),0],[$r('app.color.tint'),0.65],[$r('app.color.sky'),1]]})
-    .shadow({radius:16,offsetY:3,color:'#100459EC'}).onClick(()=>this.vm.go('import')).accessibilityGroup(true)
+    .shadow({radius:16,offsetY:3,color:'#100459EC'}).onClick(()=>this.beginImport()).accessibilityGroup(true)
     .accessibilityText('AI 导入，添加截图或文字')
   }
 

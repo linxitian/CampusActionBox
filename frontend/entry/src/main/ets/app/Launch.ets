@@ -2,6 +2,7 @@ import { Want } from '@kit.AbilityKit'
 import { systemShare } from '@kit.ShareKit'
 import { Model, Route, uuid } from './Model'
 import { ImportFlow } from './ImportFlow'
+import { shouldWelcome } from '../domain/Setup'
 import { Reminder } from '../domain/State'
 
 class LaunchBridge {
@@ -13,6 +14,7 @@ class LaunchBridge {
   connect(vm:Model,flow:ImportFlow):void {
     this.vm=vm
     this.flow=flow
+    if(vm.ready && !this.pending.length && !vm.path.size() && shouldWelcome(vm.data,vm.drafts)) vm.go('welcome')
     this.process()
   }
 
@@ -26,6 +28,11 @@ class LaunchBridge {
       !want.parameters?.['campusItemId'] && !want.parameters?.['campusOpen'])return
     this.pending.push(want)
     this.process()
+  }
+
+  background():void {
+    const flow=this.flow
+    if(flow && !flow.busy)flow.save().catch((err:Error)=>this.vm?.failure(err))
   }
 
   foreground():void {

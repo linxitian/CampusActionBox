@@ -147,6 +147,8 @@ export struct Settings {
         icon:$r('app.media.ic_layers'),press:()=>this.vm.go('settings','connection')})
       MenuLine({title:'数据与隐私',detail:'导入导出、识别记录、原图与数据清理',icon:$r('app.media.ic_shield'),
         press:()=>this.vm.go('settings','privacy')})
+      MenuLine({title:'初始设置引导',detail:'重新选择学习节奏和常用设置',
+        icon:$r('app.media.ic_home'),press:()=>this.vm.go('welcome')})
       MenuLine({title:'关于校园行动箱',icon:$r('app.media.ic_info'),press:()=>this.vm.go('settings','about')})
     }.width('100%').backgroundColor(CARD).borderRadius(18)
   }

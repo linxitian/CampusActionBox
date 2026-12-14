@@ -5,6 +5,7 @@ import type {
 import { snapshot, copy } from './State'
 import type { DraftRecord, State, Action } from './State'
 import { equal } from './Changes'
+import { remember, threadKey } from './Dialogue'
 import { applyCalendar } from './Pending'
 import { cancel, removeStep } from './Lifecycle'
 import { requireRule, assertDomain } from './Rules'
@@ -28,11 +29,14 @@ export function targetId(o:DraftOperation):string {
   if ('itemId' in o.value) return o.value.itemId
   return o.value.id
 }
-export function drop(d:Draft,id:string):void {
+export function drop(d:Draft,id:string,savedSteps:Step[]=[]):void {
   d.plan=null
   const steps=new Set(draftSteps(d,id).map(x=>x.id))
+  for (const step of savedSteps) if(step.itemId===id)steps.add(step.id)
   const rules=new Set(draftRules(d,id).map(r=>r.id))
-  d.operations=d.operations.filter(o=>targetId(o)!==id && !(o.op==='UPSERT_COURSE_EXCEPTION' &&
+  d.operations=d.operations.filter(o=>targetId(o)!==id &&
+    !('targetType' in o && o.targetType==='STEP' && steps.has(o.targetId)) &&
+    !(o.op==='UPSERT_COURSE_EXCEPTION' &&
     rules.has((o as UpsertCourseException).value.ruleId)))
   d.dependencies=d.dependencies.filter(e=>!steps.has(e.predecessorId) && !steps.has(e.successorId))
   d.dependencyReplaceItemIds=d.dependencyReplaceItemIds.filter(x=>x!==id)
@@ -76,9 +80,12 @@ export function overlay(state:State,draft:Draft,now:number):State {
       case 'UPSERT_STEP': {
         const x=(o as UpsertStep).value
         const old=s.steps.find(v=>v.id===x.id)
-        requireRule(old?old.itemId===x.itemId && old.status===x.status && live(x.status):x.status==='PENDING',
-          '步骤状态已变化')
-        upsert(s.steps,x,o.expectedRevision)
+        requireRule(old?old.itemId===x.itemId && old.status===x.status:x.status==='PENDING','步骤状态已变化')
+        if (old && !live(old.status)) {
+          requireRule(old.status==='COMPLETED' && old.revision===o.expectedRevision && old.title===x.title &&
+            old.estimatedMinutes===x.estimatedMinutes && old.remainingMinutes===x.remainingMinutes,
+            '已完成步骤不能改写')
+        } else upsert(s.steps,x,o.expectedRevision)
         break
       }
       case 'UPSERT_BLOCK': {
@@ -104,7 +111,13 @@ export function overlay(state:State,draft:Draft,now:number):State {
           ['ITEM','STEP','BLOCK','COURSE_RULE','COURSE_EXCEPTION'].indexOf(op.targetType)]
         requireRule(rows && rows.some(x=>x.id===id && x.revision===op.expectedRevision),'取消对象已经更新')
         if(op.targetType==='ITEM') cancel(result,id,now)
-        if(op.targetType==='STEP') removeStep(result,s.steps.find(v=>v.id===id)!,now)
+        if(op.targetType==='STEP') {
+          const step=s.steps.find(v=>v.id===id)!
+          requireRule(draftItems(draft).some(item=>item.id===step.itemId),'请先核对待删除步骤所属的任务')
+          requireRule(!s.blocks.some(b=>b.stepId===id && occupied(b) && ms(b.endAt)>now &&
+            (b.mobility!=='MOVABLE'||ms(b.startAt)<now)),'请先处理该步骤已开始或锁定的时段')
+          removeStep(result,step,now)
+        }
         if(op.targetType==='BLOCK') {
           const b=s.blocks.find(v=>v.id===id)!
           requireRule(b.mobility==='MOVABLE','不可删除受保护时段')
@@ -120,6 +133,24 @@ export function overlay(state:State,draft:Draft,now:number):State {
       default: throw Error('无法识别的草稿操作')
     }
   }
+  for(const item of draftItems(draft)) {
+    const ordered=draftSteps(draft,item.id)
+    if(!ordered.length)continue
+    const ids=new Set(ordered.map(x=>x.id))
+    const rows=new Map(s.steps.filter(x=>ids.has(x.id)).map(x=>[x.id,x]))
+    let k=0
+    s.steps=s.steps.map(x=>ids.has(x.id)?rows.get(ordered[k++].id)!:x)
+    if (!state.schedule.steps.some(x=>x.itemId===item.id && x.status!=='CANCELLED')) {
+      for (const b of s.blocks.filter(b=>b.itemId===item.id && !b.stepId && occupied(b) && ms(b.endAt)>now)) {
+        requireRule(b.mobility==='MOVABLE' && ms(b.startAt)>=now,'请先处理父任务已开始或锁定的时段')
+        b.status='INVALIDATED'
+      }
+    }
+    const children=s.steps.filter(x=>x.itemId===item.id && x.status!=='CANCELLED')
+    const parent=s.items.find(v=>v.id===item.id)!
+    parent.estimatedMinutes=children.reduce((n,x)=>n+x.estimatedMinutes,0)
+    parent.remainingMinutes=children.reduce((n,x)=>n+(live(x.status)?x.remainingMinutes:0),0)
+  }
   const stepMap=new Map(s.steps.map(x=>[x.id,x.itemId]))
   const parents=new Set(draft.dependencyReplaceItemIds)
   requireRule(draft.dependencies.every(e=>parents.has(stepMap.get(e.predecessorId) ?? '') &&
@@ -133,7 +164,7 @@ export function previewRequest(state:State,draft:Draft,now:number,requestId:stri
   const proposal=overlay(state,draft,now)
   const s=snapshot(proposal,now,draft.plan?.horizonDays ?? 7)
   if (draft.temporaryPreferences) s.preferences=copy(draft.temporaryPreferences)
-  return {requestId,baseRevision:s.revision,reason:draft.operations.length?'INITIAL':'MANUAL',snapshot:s,affectedItemIds:[]}
+  return {requestId,baseRevision:s.revision,reason:draft.wholePlan || !draft.operations.length?'MANUAL':'INITIAL',snapshot:s,affectedItemIds:[]}
 }
 
 export function isManual(record:DraftRecord):boolean {
@@ -174,7 +205,7 @@ export function confirmDraft(state:State,action:Action,record:DraftRecord):void 
     state.lastPlan=d.plan
     action.plan=d.plan
   }
-  if (d.operations.length && !record.supplement) {
+  if (d.operations.length && !record.supplement && !record.manualPlan) {
     const kind=record.images.length?record.text?'MIXED':'IMAGE':'TEXT'
     proposed.sources.push({id:record.id,hash:record.hash,kind,text:record.text,
       images:state.options.keepImages || record.keepSourceImage?record.images:[],referenceAt:record.referenceAt,time:action.at})
@@ -185,6 +216,7 @@ export function confirmDraft(state:State,action:Action,record:DraftRecord):void 
   state.sources=proposed.sources
   state.sourceIds=proposed.sourceIds
   state.deleted=proposed.deleted
+  if(d.conversation)remember(state,threadKey(d),d.conversation)
   if(d.notices?.length) state.messages.push(...d.notices)
 }
 

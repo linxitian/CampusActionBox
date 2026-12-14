@@ -37,6 +37,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground():void { launch.foreground() }
+  onBackground():void { launch.background() }
   onWindowStageDestroy():void {
     this.frameProbe?.stop()
     this.stage=undefined

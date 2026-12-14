@@ -213,7 +213,7 @@ export struct Detail {
         if (i.pendingTime || i.pendingCourses?.length) {
           Column({space:6}) {
             if (i.pendingTime) {
-              MenuLine({title:'时间待定',detail:timeHint(i.pendingTime),icon:$r('app.media.ic_clock'),
+              MenuLine({title:'信息待定',detail:timeHint(i.pendingTime),icon:$r('app.media.ic_clock'),
                 press:()=>this.vm.go('edit',i.id)})
             }
             ForEach(i.pendingCourses ?? [],(r:PendingCourse)=>{
@@ -227,7 +227,14 @@ export struct Detail {
           }.width('100%').backgroundColor(CARD).padding({bottom:12}).borderRadius(18)
         }
         if (this.rules.length) { this.courseSection() }
-        if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') { this.stepSection(i) }
+        if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') {
+          if(!i.pendingTime && live(i.status)) {
+            MenuLine({title:'与 AI 调整任务',detail:'修改步骤、用时、前置关系或执行时段',
+              icon:$r('app.media.ic_layers'),press:()=>this.flow.supplement(i.id)})
+              .backgroundColor(TINT).borderRadius(18)
+          }
+          this.stepSection(i)
+        }
         if(!i.pendingTime && (i.kind!=='COURSE' || this.rules.length)) { this.scheduleSection(i) }
         Column() {
           if (live(i.status)) {

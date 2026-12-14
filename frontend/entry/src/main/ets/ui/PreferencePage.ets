@@ -1,6 +1,8 @@
+import { Chat } from './Chat'
+import { recall, remember } from '../domain/Dialogue'
 import { Model, action, uuid } from '../app/Model'
 import { State, copy, preferences } from '../domain/State'
-import { AvailabilityRule,Ambiguity,CalendarHint,Preferences,PreferenceResult, Semester } from '../domain/Contracts'
+import { AvailabilityRule,Ambiguity,ChatTurn,CalendarHint,Preferences,PreferenceResult, Semester } from '../domain/Contracts'
 import { compactRules,ruleFields,applyWindow,applyPrefs,descriptionOf,WindowFields,RuleGroup,
   saveTerm,semester,periodText } from '../domain/Settings'
 import { DAYS } from '../domain/Views'
@@ -91,6 +93,8 @@ export struct PreferencePage {
   @Local text:string=''
   @Local result:PreferenceResult|undefined=undefined
   @Local parsing:boolean=false
+  @Local turns:ChatTurn[]=[]
+  @Local showTurns:boolean=false
   @Local daily:string=''
   @Local pause:string=''
   @Local buffer:string=''
@@ -102,6 +106,7 @@ export struct PreferencePage {
 
   aboutToAppear():void {
     this.fill(copy(this.vm.schedule.preferences))
+    this.turns=recall(this.vm.data,'preferences')
     this.disabledRules=copy(this.vm.data.options.disabledRules ?? [])
     this.base=this.vm.schedule.revision
     this.advanced=this.focus==='study'
@@ -132,7 +137,13 @@ export struct PreferencePage {
     if(this.parsing || !this.text.trim())return
     this.parsing=true
     this.error=''
-    try {this.result=await this.vm.client.parse(this.text,this.preferred(),uuid())}
+    try {
+      const r=await this.vm.client.parse(this.text,this.result?.proposed ?? this.preferred(),uuid(),this.turns)
+      this.result=r
+      this.turns=r.conversation ?? []
+      this.showTurns=true
+      this.text=''
+    }
     catch(e){this.error=(e as Error).message}
     finally {this.parsing=false}
   }
@@ -146,6 +157,7 @@ export struct PreferencePage {
       if (await this.vm.commit(a,(state:State)=>{
         applyPrefs(state,prefs)
         state.options.disabledRules=copy(this.disabledRules)
+        remember(state,'preferences',this.turns)
       })) this.vm.back()
       else this.error=this.vm.toast || '没有需要保存的修改'
     } catch (e) {this.error=(e as Error).message}
@@ -285,9 +297,25 @@ export struct PreferencePage {
   @Builder
   language() {
     Column({space:12}) {
-      EntryField({label:'用一句话设置偏好',hint:'例如 周日上午休息，每天最多学习四小时',value:this.text,
-        change:(s:string)=>{this.text=s;this.result=undefined}})
-      MainButton({label:this.parsing?'解析中':'预览偏好建议',secondary:true,loading:this.parsing,
+      Row() {
+        Text('和 AI 商量作息').fontColor(TEXT).fontSize(17).fontWeight(FontWeight.Medium).layoutWeight(1)
+        if (this.turns.length) {
+          Button(this.showTurns?'收起对话':'对话 · '+this.turns.length).fontSize(13).height(36)
+            .fontColor(INK).backgroundColor(TINT).onClick(()=>{this.showTurns=!this.showTurns})
+        }
+      }.width('100%')
+      if (this.showTurns && this.turns.length) {
+        Chat({turns:this.turns,compact:true,waiting:this.parsing?this.text:'',
+          repeat:(s:string)=>{if(!this.parsing)this.text=s},
+          clear:()=>this.vm.confirm('清空偏好对话？','已生效的偏好保持不变。','清空',()=>{
+            this.vm.local((s:State)=>remember(s,'preferences',[])).then(()=>{
+              this.turns=[];this.showTurns=false
+            }).catch((err:Error)=>this.vm.failure(err))
+          })}).width('100%').height(206)
+      }
+      EntryField({label:this.result?'继续调整这份建议':'描述习惯和偏好',hint:'例如 周日上午休息，每天最多学习四小时',value:this.text,
+        change:(s:string)=>{this.text=s}}).enabled(!this.parsing)
+      MainButton({label:this.parsing?'解析中':this.result?'继续调整':'预览偏好建议',secondary:true,loading:this.parsing,
         active:!!this.text.trim(),press:()=>this.parse()})
       if (this.result) {
         Text(descriptionOf(this.result.proposed)).fontSize(14).fontColor(TEXT).width('100%')
@@ -296,8 +324,8 @@ export struct PreferencePage {
         })
         ForEach(this.result.ambiguities,(q:Ambiguity)=>{Text(q.message).fontSize(14).fontColor(DANGER)})
         Row({space:8}) {
-          MainButton({label:'取消',secondary:true,press:()=>{this.result=undefined}}).layoutWeight(1)
-          MainButton({label:'采用建议',active:!this.result.ambiguities.some(a=>a.blocking),press:()=>{
+          MainButton({label:'取消',active:!this.parsing,secondary:true,press:()=>{this.result=undefined;this.turns=recall(this.vm.data,'preferences')}}).layoutWeight(1)
+          MainButton({label:'采用建议',active:!this.parsing && !this.result.ambiguities.some(a=>a.blocking),press:()=>{
             if (this.result) this.fill(this.result.proposed)
             this.result=undefined
             this.text=''

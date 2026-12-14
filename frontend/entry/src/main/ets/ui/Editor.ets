@@ -215,7 +215,7 @@ export struct Editor {
       }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
       Column({space:8}) {
         if (this.error) {Text(this.error).fontSize(14).fontColor(DANGER).width('100%')}
-        MainButton({label:this.flow?'更新预览':'保存修改',active:!!this.f.title.trim(),loading:this.pending,press:()=>this.apply()})
+        MainButton({label:this.flow?'更新预览':'保存修改',active:!this.f.stepId || !!this.f.title.trim(),loading:this.pending,press:()=>this.apply()})
       }.width('100%').padding({left:20,right:20,bottom:12,top:8})
     }.height('100%').width('100%').backgroundColor(BG)
   }

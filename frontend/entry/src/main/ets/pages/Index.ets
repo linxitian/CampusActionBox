@@ -2,6 +2,7 @@ import { Privacy, SourceInfo } from '../ui/Privacy'
 import { fileUri } from '@kit.CoreFileKit'
 import { launch } from '../app/Launch'
 import { ImportFlow } from '../app/ImportFlow'
+import { Welcome } from '../ui/Welcome'
 import { ImportPage } from '../ui/ImportPage'
 import { CourseChange } from '../ui/CourseChange'
 import { Preview } from '../ui/Preview'
@@ -41,7 +42,8 @@ struct Index {
   @Builder
   destination(name:string,param:Route) {
     NavDestination() {
-      if (name==='import') { ImportPage({vm:this.vm,flow:this.flow}) }
+      if (name==='welcome') { Welcome({vm:this.vm}) }
+      else if (name==='import') { ImportPage({vm:this.vm,flow:this.flow,focus:param.id}) }
       else if (name==='settings' && param.id==='term') { TermPage({vm:this.vm}) }
       else if (name==='settings' && (param.id==='schedule'||param.id==='study')) {
         PreferencePage({vm:this.vm,focus:param.id})
@@ -61,7 +63,7 @@ struct Index {
       }
       else if (name==='untimed') { Untimed({vm:this.vm,flow:this.flow}) }
       else if (name==='detail') { Detail({vm:this.vm,route:param,flow:this.flow}) }
-      else if (name==='plan') { Plan({vm:this.vm,route:param,propose:()=>this.flow.whole()}) }
+      else if (name==='plan') { Plan({vm:this.vm,route:param,propose:(ids:string[],text:string)=>this.flow.whole(ids,text),flow:this.flow}) }
       else if (name==='history') { History({vm:this.vm,route:param}) }
       else if (name==='changes') { Changes({vm:this.vm,route:param}) }
       else if (name==='source') { SourceInfo({vm:this.vm,route:param}) }
@@ -84,7 +86,7 @@ struct Index {
         Navigation(this.vm.path) {
           Column() {
             Stack() {
-              Today({vm:this.vm}).visibility(this.vm.tab===0?Visibility.Visible:Visibility.Hidden)
+              Today({vm:this.vm,beginImport:()=>this.flow.beginImport()}).visibility(this.vm.tab===0?Visibility.Visible:Visibility.Hidden)
               Tasks({vm:this.vm}).visibility(this.vm.tab===1?Visibility.Visible:Visibility.Hidden)
               Timetable({vm:this.vm}).visibility(this.vm.tab===2?Visibility.Visible:Visibility.Hidden)
               Profile({vm:this.vm}).visibility(this.vm.tab===3?Visibility.Visible:Visibility.Hidden)
@@ -111,9 +113,10 @@ struct Index {
         Row({space:6}) {
           Text(this.vm.toast).fontColor(Color.White).fontSize(15).maxLines(4).layoutWeight(1)
           if (this.vm.noticeKey) {
-            Button(this.vm.noticeKey==='untimed'?'去补充':'详情').height(48).fontSize(14).backgroundColor(Color.Transparent).fontColor(Color.White)
+            Button(this.vm.noticeKey==='untimed'?'去补充':this.vm.noticeKey==='drafts'?'查看':'详情').height(48).fontSize(14).backgroundColor(Color.Transparent).fontColor(Color.White)
               .onClick(()=>{
-                if(this.vm.noticeKey==='untimed')this.vm.go('untimed')
+                if(this.vm.noticeKey==='drafts')this.vm.go('import','drafts')
+                else if(this.vm.noticeKey==='untimed')this.vm.go('untimed')
                 else this.vm.go('changes',this.vm.noticeKey)
                 this.vm.toast=''
               })

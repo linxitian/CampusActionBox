@@ -5,10 +5,11 @@
 ## 先体验
 
 1. 在 DevEco Studio 打开 `frontend/`。本机使用既有 SDK API 26 和 Mate 90 Pro 模拟器。主包名为 `com.linxitian.campusactionbox`。
-2. 有课程表时，先在「我的 → 设置与个人偏好 → 学期与节次」填写真实的第一周周一、教学周数和节次。日常作息和学习上限可按个人情况调整。
+2. 首次使用可以选择学习时长与休息间隔，也可以跳过。课表缺少学期或节次时可先保存，之后在「信息待定」补充，或进入「我的 → 设置与个人偏好 → 学期与节次」。
 3. 在「今日 → AI 导入」粘贴通知或选图。旧截图可补充发布时间。试用文字可填「明天 15:00 到 16:00 在明德楼 A302 开班会，周五 17:00 前交计算机网络实验报告。」相对日期按设备当地时间解析。
-4. 核对或手改结果，试试「报告预计两小时，周日留给休息」。确认前只保存草稿。确认后可在四页查看结果，进入变更记录查看前后差异或撤销。
-5. 点击课表空白处快捷添加。长按时段拖动，拖动上下边缘修改时长。重叠较多时可点开分组。点空心圆完成，撤销或在完成记录恢复。完成记录支持自行填报实际用时。
+4. 核对预览，试试「把第二步拆成两步」「刚才后一步再加十分钟」。点「暂存」后从「今日 → AI 导入 → 暂存的草稿」继续。草稿在输入区下方。同名时可用日期、地点和对话轮数区分。只有确认后才写入日程。
+5. 只有一句话或一张图时也可直接导入。没有时间的事项可在「信息待定」补全、忽略或恢复。只知道起点时，课表显示开始标记。要为无截止任务安排时间，可在预览点「自动规划步骤」，或在「时间规划」选中要参与的任务。
+6. 点击课表空白处快捷添加。长按时段拖动，拖动上下边缘修改时长。重叠较多时可点开分组。点空心圆完成，撤销或在完成记录恢复。完成记录支持自行填报实际用时。
 
 ## 本机启动
 
@@ -33,7 +34,7 @@ tools/dev.sh install 127.0.0.1:5555
 
 - `tools/dev.sh build` 仅构建和检查调试包。默认产物在 `frontend/entry/build/default/outputs/default/entry-default-unsigned.hap`。模拟器已验证可装未签名调试包，真机和发布需另行签名。
 - 重启模拟器后，若转发已断开，执行 `tools/dev.sh connect 127.0.0.1:5555`。通过 `CAB_PORT` 可统一改用其他本地端口。服务健康检查为 `http://127.0.0.1:18733/api/v1/health`。
-- `CAB_PRODUCT=qa tools/dev.sh install 127.0.0.1:5555` 安装独立包 `com.linxitian.campusactionbox.qa`。同一设备上的两个包数据互不相通。
+- `CAB_PRODUCT=qa tools/dev.sh install 127.0.0.1:5555` 安装独立包 `com.linxitian.campusactionbox.qa`。已有 `com.linxitian.campusactionbox.checks` 的设备可用 `CAB_PRODUCT=checks` 更新对应副本。不同包的日程和草稿相互隔离，继续已有工作时请使用原来的包。
 - App 内可在「设置与个人偏好 → AI 服务」填写自有服务的 HTTPS 地址，末尾包含 `/api/v1`，以及客户端令牌。网络服务不会替代本机数据库。
 - 数据与隐私支持清理原图、查看完成记录和本机备份。JSON 文件是明文，恢复会在确认后替换本机数据。请妥善保管。
 
@@ -44,7 +45,7 @@ tools/dev.sh verify
 backend/.venv/bin/python -B tests/deployment_smoke.py
 ```
 
-`verify` 覆盖契约、pytest、Hypothesis、Node SQLite 和 SDK TypeScript 严格检查。原生编译、模拟器及模型是独立验证项。运行 `backend/.venv/bin/python -B tests/live_ai.py` 会对当前服务发起真实模型调用并可能产生费用，仅用合成样本。图片样本默认使用 macOS 字体，可指定 `CAB_TEST_FONT`。
+`verify` 覆盖契约、pytest、Hypothesis、Node SQLite 和 SDK TypeScript 严格检查。原生编译、模拟器及模型是独立验证项。运行 `backend/.venv/bin/python -B tests/live_ai.py` 会对当前服务发起真实模型调用并可能产生费用，仅用合成样本。图片样本默认使用 macOS 字体，可指定 `CAB_TEST_FONT`。额外执行 `backend/.venv/bin/python -B tests/live_ai.py dialogue partial replan` 可实测分步规划、多轮编辑、提醒和时长分离以及模型辅助重排。
 
 修改协议或 SQL 后执行以下命令，同步两端 DTO、应用校验目录和原始迁移资源。迁移按编号追加。
 

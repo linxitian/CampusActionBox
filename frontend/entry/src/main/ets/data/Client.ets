@@ -3,7 +3,7 @@ import { http } from '@kit.NetworkKit'
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit'
 import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { util } from '@kit.ArkTS'
-import { Capabilities, Draft, PlanRequest, PlanResult, Preferences, PreferenceRequest,
+import { Capabilities, ChatTurn, BreakdownRequest, BreakdownResult, Item, Draft, PlanRequest, PlanResult, Preferences, PreferenceRequest,
   PreferenceResult, RefineRequest, Snapshot, TextInput, Error as WireError } from '../domain/Contracts'
 import { matches } from '../domain/Shapes'
 import { ImportStage, ImportStreamParser } from '../domain/ImportProgress'
@@ -166,7 +166,7 @@ export class Client {
     }
     const result=JSON.parse(response.result as string) as T
     const schema=path==='/capabilities'?'Capabilities':path.startsWith('/schedule/')?'PlanResult':
-      path==='/ai/preferences/parse'?'PreferenceResult':'Draft'
+      path==='/ai/preferences/parse'?'PreferenceResult':path==='/ai/task/breakdown'?'BreakdownResult':'Draft'
     if (!matches(result,schema)) throw Error('服务返回的数据格式有误，原内容已保留')
     return result
   }
@@ -270,6 +270,13 @@ export class Client {
     }
     return this.streamAnalyze('',form,onStage)
   }
+  async breakdown(i:Item,p:Preferences,requestId:string):Promise<BreakdownResult> {
+    const item=copy(i)
+    item.location=null
+    item.relatedCourseId=null
+    const payload:BreakdownRequest={requestId:requestId,item,preferences:p}
+    return this.request<BreakdownResult>('/ai/task/breakdown',JSON.stringify(payload))
+  }
   async refine(d:Draft,s:Snapshot,instruction:string,requestId:string):Promise<Draft> {
     const payload:RefineRequest={requestId:requestId,snapshot:s,draft:d,instruction:instruction}
     return this.request<Draft>('/ai/draft/refine',JSON.stringify(payload))
@@ -295,8 +302,8 @@ export class Client {
     for(const rule of calc.snapshot.preferences.rules) rule.reason=''
     return this.request<PlanResult>(automatic?'/schedule/replan':'/schedule/plan',JSON.stringify(calc))
   }
-  async parse(text:string,p:Preferences,requestId:string):Promise<PreferenceResult> {
-    const payload:PreferenceRequest={requestId:requestId,current:p,text:text}
+  async parse(text:string,p:Preferences,requestId:string,conversation:ChatTurn[]=[]):Promise<PreferenceResult> {
+    const payload:PreferenceRequest={requestId:requestId,current:p,text:text,conversation:conversation}
     return this.request<PreferenceResult>('/ai/preferences/parse',JSON.stringify(payload))
   }
 }

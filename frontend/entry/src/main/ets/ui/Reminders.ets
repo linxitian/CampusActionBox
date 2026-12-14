@@ -31,33 +31,28 @@ export struct Reminders {
   async visit(n:Notice):Promise<void> {
     await this.mark([n])
     if(n.dest==='draft'){
-      await this.flow.save()
-      const d=this.vm.drafts.find(x=>x.id===n.target)
-      if (!d) {this.vm.notify('草稿已处理');return}
-      this.flow.load(d)
-      this.vm.go('import')
-      if (d.status==='READY' && d.draft) this.vm.go('preview')
+      await this.flow.openDraft(n.target)
     } else this.vm.go(n.dest,n.target,n.slot)
   }
 
   @Builder
-  reminder(row:Notice) {
+  reminder(row:RepeatItem<Notice>) {
     Row({space:12}) {
       Column({space:6}) {
-        Text(dateTime(row.at,this.vm.zone).split(' ')[1]).fontSize(18).fontWeight(FontWeight.Bold)
-          .fontColor(row.priority?DANGER:INK)
-        Text(dateTime(row.at,this.vm.zone).split(' ')[0]).fontSize(12).fontColor(SUB)
-      }.width(72).height(72).justifyContent(FlexAlign.Center).borderRadius(16).backgroundColor(row.priority?$r('app.color.rose'):TINT)
+        Text(dateTime(row.item.at,this.vm.zone).split(' ')[1]).fontSize(18).fontWeight(FontWeight.Bold)
+          .fontColor(row.item.priority?DANGER:INK)
+        Text(dateTime(row.item.at,this.vm.zone).split(' ')[0]).fontSize(12).fontColor(SUB)
+      }.width(72).height(72).justifyContent(FlexAlign.Center).borderRadius(16).backgroundColor(row.item.priority?$r('app.color.rose'):TINT)
       Column({space:5}) {
-        Text(row.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(TEXT)
-        Text(row.detail).fontSize(13).lineHeight(19).fontColor(SUB)
-        if (row.at>this.vm.now && row.at-this.vm.now<1440*MINUTE) {
-          Text('还有 '+duration(Math.ceil((row.at-this.vm.now)/MINUTE))).fontSize(12).fontColor(INK)
+        Text(row.item.title).fontSize(16).fontWeight(FontWeight.Bold).fontColor(TEXT)
+        Text(row.item.detail).fontSize(13).lineHeight(19).fontColor(SUB)
+        if (row.item.at>this.vm.now && row.item.at-this.vm.now<1440*MINUTE) {
+          Text('还有 '+duration(Math.ceil((row.item.at-this.vm.now)/MINUTE))).fontSize(12).fontColor(INK)
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      if(!row.read){Circle({width:8,height:8}).fill(BLUE)}
+      if(!row.item.read){Circle({width:8,height:8}).fill(BLUE)}
       Glyph({icon:$r('app.media.ic_next'),tint:SUB,px:15})
-    }.width('100%').padding(14).backgroundColor(CARD).borderRadius(18).onClick(()=>this.visit(row))
+    }.width('100%').padding(14).backgroundColor(CARD).borderRadius(18).onClick(()=>this.visit(row.item))
       .accessibilityGroup(true)
   }
   build() {
@@ -74,8 +69,8 @@ export struct Reminders {
       if (!this.displayed.length) { Empty({title:'暂无提醒',icon:$r('app.media.ic_bell')}) }
       List({space:12}) {
         Repeat<Notice>(this.displayed).each((row:RepeatItem<Notice>)=>{
-          ListItem(){this.reminder(row.item)}
-        }).key((n:Notice)=>n.id+'-'+n.read+'-'+n.detail).virtualScroll()
+          ListItem(){this.reminder(row)}
+        }).key((n:Notice)=>n.id).virtualScroll()
       }.width('100%').padding({left:20,right:20,bottom:18}).layoutWeight(1).scrollBar(BarState.Off)
     }.height('100%').width('100%').backgroundColor(BG)
   }

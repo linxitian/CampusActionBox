@@ -91,9 +91,10 @@ export struct Privacy {
 
   removeOriginals(all:boolean):void {
     const title=all?'清除已导入的原文和原图？':'清除已导入的原图？'
-    this.vm.confirm(title,'保留正式日程、去重指纹和未确认草稿。不会删除系统相册中的图片。此操作无法撤销。','清除',()=>{
+    this.vm.confirm(title,all?'同时清除已保存的 AI 对话。保留正式日程、去重指纹、未确认草稿和系统相册。此操作无法撤销。':'保留正式日程、去重指纹和未确认草稿。不会删除系统相册中的图片。此操作无法撤销。','清除',()=>{
       this.run('清理本机副本',async()=>{
         await this.vm.local((s:State)=>{
+          if (all) s.threads=[]
           for(const source of s.sources) {
             source.images=[]
             if(all)source.text=''
@@ -152,7 +153,7 @@ export struct Privacy {
         Column({space:SECTION_GAP}) {
           Column({space:8}) {
             Text('本机保存').fontWeight(FontWeight.Bold).fontSize(19).fontColor(TEXT).width('100%')
-            Text('日程与草稿保存在本机加密数据库。发起识别或调整时，服务会接收输入和所需日程，调用已配置的模型。自动排程只发送必要的时间与约束数据。')
+            Text('日程与草稿保存在本机加密数据库。主动识别、拆解或调整时，服务会使用相关输入、任务信息和最近对话。后台重排只发送时间与约束，模型仅收到匿名工作量摘要。')
               .fontSize(14).lineHeight(22).fontColor(SUB).width('100%')
           }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
           Column() {
@@ -177,6 +178,13 @@ export struct Privacy {
             MenuLine({title:'清除全部原始信息',detail:this.notices+' 份原文、'+this.originals+' 张图片',
               icon:$r('app.media.ic_note'),press:()=>this.removeOriginals(true)})
               .enabled(!!(this.notices || this.originals)).opacity(this.notices || this.originals?1:0.6)
+            MenuLine({title:'清空已保存的 AI 对话',detail:'不影响日程、偏好和未确认的草稿',icon:$r('app.media.ic_layers'),
+              press:()=>this.vm.confirm('清空已保存的 AI 对话？','会清除本机已保存的任务、规划和偏好对话。未确认的草稿可在预览中单独清空。','清除',()=>{
+                this.run('清空对话',async()=>{
+                  await this.vm.local((s:State)=>{s.threads=[]})
+                  return '已清空保存的对话'
+                })
+              })})
             MenuLine({title:'清理缓存',detail:'移除未引用的图片和已处理队列',icon:$r('app.media.ic_layers'),press:()=>{
               this.run('清理缓存',async()=>{
                 await this.vm.repo?.cleanCache()

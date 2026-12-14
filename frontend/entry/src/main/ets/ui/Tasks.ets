@@ -104,63 +104,64 @@ export struct Tasks {
   }
 
   @Builder
-  swipe(id:string) {
+  swipe(row:RepeatItem<TaskRow>) {
     Row({space:6}) {
       Button('取消').height(54).fontSize(15).padding(12).fontColor('#1D1D1F').backgroundColor($r('app.color.warning'))
-        .onClick(()=>this.vm.remove(id,false))
+        .onClick(()=>this.vm.remove(row.item.item.id,false))
       Button('删除').height(54).fontSize(15).padding(12).fontColor(DANGER).backgroundColor($r('app.color.rose'))
-        .onClick(()=>this.vm.remove(id,true))
+        .onClick(()=>this.vm.remove(row.item.item.id,true))
     }.margin({left:6})
   }
 
+  // Virtual rows are recycled. Read the live RepeatItem for text and actions alike.
   @Builder
-  itemCard(r:TaskRow) {
+  itemCard(row:RepeatItem<TaskRow>) {
     Column() {
       Row() {
-        if (r.item.status!=='CANCELLED') {
-          CircleAction({vm:this.vm,item:r.item,done:!live(r.item.status)})
+        if (row.item.item.status!=='CANCELLED') {
+          CircleAction({vm:this.vm,item:row.item.item,done:!live(row.item.item.status)})
         } else {
           Glyph({icon:$r('app.media.ic_close'),tint:SUB}).margin(12)
         }
         Column({space:7}) {
           Row({space:4}) {
-            Text(r.item.title).fontSize(17).fontWeight(FontWeight.Bold).fontColor(TEXT)
+            Text(row.item.item.title).fontSize(17).fontWeight(FontWeight.Bold).fontColor(TEXT)
               .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis}).layoutWeight(1)
-            if (r.risk || this.vm.data.missed[r.item.id]>=2) {
-              Text(this.vm.data.missed[r.item.id]>=2?'核对进度':r.risk).fontSize(11).fontColor(DANGER).backgroundColor($r('app.color.rose'))
+            if (row.item.risk || this.vm.data.missed[row.item.item.id]>=2) {
+              Text(this.vm.data.missed[row.item.item.id]>=2?'核对进度':row.item.risk).fontSize(11).fontColor(DANGER).backgroundColor($r('app.color.rose'))
                 .borderRadius(8).padding({left:6,right:6,top:3,bottom:3})
             }
           }.width('100%')
-          if (r.subtitle) {
+          if (row.item.subtitle) {
             Row({space:5}) {
               Glyph({icon:$r('app.media.ic_calendar'),px:15,tint:SUB})
-              Text(r.subtitle).fontSize(13).fontColor(SUB).layoutWeight(1).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
+              Text(row.item.subtitle).fontSize(13).fontColor(SUB).layoutWeight(1).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
             }.width('100%')
           }
-          if (r.item.deadlineAt && r.next) {
-            Text(dateTime(ms(r.item.deadlineAt),this.vm.zone)+' 截止').fontSize(13).fontColor(SUB)
+          if (row.item.item.deadlineAt && row.item.next) {
+            Text(dateTime(ms(row.item.item.deadlineAt),this.vm.zone)+' 截止').fontSize(13).fontColor(SUB)
           }
-          if (r.item.estimatedMinutes && live(r.item.status) && !parts(this.vm.schedule,r.item.id).length) {
-            Text('预计 '+duration(r.item.estimatedMinutes)+(r.missing>0?'  ·  待排 '+duration(r.missing):''))
+          if (row.item.item.estimatedMinutes && live(row.item.item.status) && !parts(this.vm.schedule,row.item.item.id).length) {
+            Text('预计 '+duration(row.item.item.estimatedMinutes)+(row.item.missing>0?'  ·  待排 '+duration(row.item.missing):''))
               .fontSize(12).fontColor(SUB)
           }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>this.vm.go('detail',r.item.id))
-      }.width('100%').padding({top:15,bottom:parts(this.vm.schedule,r.item.id).length?0:15,right:16,left:3})
-      if (parts(this.vm.schedule,r.item.id).length) {
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>this.vm.go('detail',row.item.item.id))
+      }.width('100%').padding({top:15,bottom:parts(this.vm.schedule,row.item.item.id).length?0:15,right:16,left:3})
+      if (parts(this.vm.schedule,row.item.item.id).length) {
         Row({space:10}) {
-          Progress({value:progress(this.vm.schedule,r.item.id),total:100,type:ProgressType.Linear})
+          Progress({value:progress(this.vm.schedule,row.item.item.id),total:100,type:ProgressType.Linear})
             .color(BLUE).backgroundColor(LINE).style({strokeWidth:6}).layoutWeight(1)
-          Text(progress(this.vm.schedule,r.item.id)+'%').fontSize(13).fontColor(SUB)
-          Glyph({icon:$r('app.media.ic_down'),px:16,tint:SUB}).rotate({angle:this.expanded===r.item.id?180:0})
+          Text(progress(this.vm.schedule,row.item.item.id)+'%').fontSize(13).fontColor(SUB)
+          Glyph({icon:$r('app.media.ic_down'),px:16,tint:SUB}).rotate({angle:this.expanded===row.item.item.id?180:0})
         }.width('100%').padding({left:51,right:16}).height(48)
         .onClick(()=>this.getUIContext().animateTo({duration:this.vm.motion(240)},()=>{
-          this.expanded=this.expanded===r.item.id?'':r.item.id
+          this.expanded=this.expanded===row.item.item.id?'':row.item.item.id
         }))
-        if (this.expanded===r.item.id) {
-          ForEach(parts(this.vm.schedule,r.item.id),(x:Step)=>{
+        if (this.expanded===row.item.item.id) {
+          ForEach(parts(this.vm.schedule,row.item.item.id),(x:Step)=>{
             Row() {
-              CircleAction({vm:this.vm,item:r.item,stepId:x.id,done:x.status==='COMPLETED'})
-              Text(x.title).fontSize(15).fontColor(TEXT).layoutWeight(1).onClick(()=>this.vm.go('detail',r.item.id))
+              CircleAction({vm:this.vm,item:row.item.item,stepId:x.id,done:x.status==='COMPLETED'})
+              Text(x.title).fontSize(15).fontColor(TEXT).layoutWeight(1).onClick(()=>this.vm.go('detail',row.item.item.id))
               Text(duration(x.estimatedMinutes)).fontSize(12).fontColor(SUB)
             }.width('100%').padding({left:15,right:16})
           },(x:Step)=>x.id+'-'+x.revision)
@@ -180,11 +181,11 @@ export struct Tasks {
       List({space:10}) {
         Repeat<TaskRow>(this.rows).each((row:RepeatItem<TaskRow>)=>{
           ListItem() {
-            this.itemCard(row.item)
-          }.swipeAction({end:()=>{this.swipe(row.item.item.id)}})
+            this.itemCard(row)
+          }.swipeAction({end:()=>{this.swipe(row)}})
             .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({y:-10}))
               .animation({duration:this.vm.motion(270),curve:Curve.EaseOut}))
-        }).key((r:TaskRow)=>r.item.id+'-'+r.item.revision+'-'+r.risk+'-'+r.subtitle+'-'+r.missing+'-'+progress(this.vm.schedule,r.item.id))
+        }).key((r:TaskRow)=>r.item.id)
           .virtualScroll()
       }.scrollBar(BarState.Off).width('100%').layoutWeight(1).padding({left:GUTTER,right:GUTTER,bottom:20})
     }.width('100%').height('100%').backgroundColor(BG)

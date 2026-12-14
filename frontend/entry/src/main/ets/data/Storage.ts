@@ -62,6 +62,8 @@ export async function loadState(db: Connection, now: number): Promise<State> {
   if (notes) state.messages = JSON.parse(str(notes.value))
   const progress=(await db.rows("SELECT value FROM app_metadata WHERE key='missed'"))[0]
   if (progress) state.missed=JSON.parse(str(progress.value))
+  const threads=(await db.rows("SELECT value FROM app_metadata WHERE key='ai_threads'"))[0]
+  if(threads)state.threads=JSON.parse(str(threads.value))
   const hints=(await db.rows("SELECT value FROM app_metadata WHERE key='pending_calendars'"))[0]
   if (hints) s.pendingCalendars=JSON.parse(str(hints.value))
   const periods = await db.rows('SELECT * FROM periods ORDER BY period_no')
@@ -193,6 +195,7 @@ function project(state: State): Table[] {
       system_reminder_id:r.systemId === null ? null : String(r.systemId),revision:r.revision,read_at:r.readAt,
       payload_json:JSON.stringify({title:r.title,message:r.message})})),['id'],false,true),
     table('app_metadata',[{key:'messages',value:JSON.stringify(state.messages)},
+      {key:'ai_threads',value:JSON.stringify(state.threads ?? [])},
       {key:'pending_calendars',value:JSON.stringify(s.pendingCalendars ?? [])},
       {key:'missed',value:JSON.stringify(state.missed)}],['key'])
   ]
