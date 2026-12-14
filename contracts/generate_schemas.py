@@ -75,7 +75,7 @@ D['ChatTurn']=obj(dict(user={'type':'string','minLength':1,'maxLength':2000},
     assistant={'type':'string','minLength':1,'maxLength':1200}))
 HISTORY={'type':'array','items':ref('ChatTurn'),'maxItems':12}
 extend('Draft', calendar=ref('CalendarHint'), inferredWeekCount=B, planDeferred=B,
-       conversation=HISTORY, wholePlan=B, replyOnly=B)
+       conversation=HISTORY, wholePlan=B, planItemId=ID, replyOnly=B)
 extend('PreferenceRequest', conversation=HISTORY, referenceAt=T)
 extend('PreferenceResult', conversation=HISTORY)
 extend('Preferences', bufferMinutes=integer(0, 180), maxSessionMinutes=integer(1, 1440),

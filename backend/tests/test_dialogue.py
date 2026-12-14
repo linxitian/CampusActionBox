@@ -232,3 +232,25 @@ def test_manual_whole_plan_uses_the_same_limited_advice(client, monkeypatch, pla
     assert client.post(
         "/api/v1/schedule/validate", json={"snapshot": plan["snapshot"], "result": body}
     ).json()["valid"]
+
+
+def test_manual_single_item_context_survives_refinement_and_solver(plan):
+    d, s = base(plan)
+    chosen = values(d, "ITEM")[0]
+    extra = chosen.model_copy(
+        update={"id": "untouched", "title": "另一门课的实验", "kind": "FLEXIBLE"}, deep=True
+    )
+    s.items.append(extra)
+    d.wholePlan = True
+    d.planItemId = chosen.id
+    revised = refine(d, s, Refinement(), "核对我的任务")
+    assert revised.planItemId == chosen.id
+    req = initial_request(s, revised, "one")
+    assert req.affectedItemIds == [chosen.id]
+    result = solve(req)
+    assert result.operations and all(o.block.itemId == chosen.id for o in result.operations)
+    assert not any(u.itemId == extra.id for u in result.unscheduled)
+    validate_result(Problem(req), result)
+    d.planItemId = extra.id
+    with pytest.raises(Failure):
+        initial_request(s, d, "invalid")

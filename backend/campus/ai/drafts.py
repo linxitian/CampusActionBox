@@ -725,6 +725,8 @@ def initial_request(s: Snapshot, d: Draft, request_id: str) -> PlanRequest | Non
         return None
     over = overlay(s, d)
     items = values(d, "ITEM")
+    if d.planItemId:
+        check(d.wholePlan and any(i.id == d.planItemId for i in items), "请重新选择需要规划的任务。")
     if (
         items
         and not d.temporaryPreferences
@@ -737,7 +739,7 @@ def initial_request(s: Snapshot, d: Draft, request_id: str) -> PlanRequest | Non
         baseRevision=s.revision,
         snapshot=over,
         reason="MANUAL" if d.wholePlan else "INITIAL",
-        affectedItemIds=[],
+        affectedItemIds=[d.planItemId] if d.planItemId else [],
     )
 
 

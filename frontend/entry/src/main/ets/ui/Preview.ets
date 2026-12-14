@@ -151,15 +151,15 @@ export struct Preview {
   }
 
   @Builder
-  card(i:Item,index:number,d:Draft) {
+  card(i:Item,d:Draft) {
     Column({space:8}) {
       Row({space:6}) {
         Glyph({icon:i.kind==='COURSE'?$r('app.media.ic_cap'):i.kind==='FIXED'?$r('app.media.ic_calendar'):$r('app.media.ic_note'),
           tint:INK,px:21})
         Text(i.title).fontSize(17).minFontSize(15).maxFontSize(17).maxLines(2).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1).onClick(()=>this.editor(i))
         if (this.vm.item(i.id)) {Text('更新').fontSize(12).fontColor(INK)}
-        IconButton({icon:$r('app.media.ic_edit'),tint:INK,label:'编辑第'+(index+1)+'项',px:18,press:()=>this.editor(i)})
-        IconButton({icon:$r('app.media.ic_close'),label:'移除第'+(index+1)+'项',tint:SUB,px:19,
+        IconButton({icon:$r('app.media.ic_edit'),tint:INK,label:'编辑'+i.title,px:18,press:()=>this.editor(i)})
+        IconButton({icon:$r('app.media.ic_close'),label:'移除'+i.title,tint:SUB,px:19,
           press:()=>this.flow.modify((draft:Draft)=>drop(draft,i.id,this.vm.schedule.steps))})
       }.width('100%')
       if (this.label(i)) {
@@ -238,7 +238,7 @@ export struct Preview {
   }
 
   rowKey(i:Item):string {
-    return i.id+'-'+cardContent(this.viewDraft,i.id)
+    return i.id+'-'+cardContent(this.viewDraft,i.id,this.vm.schedule.blocks)
   }
 
   @Builder
@@ -292,7 +292,7 @@ export struct Preview {
         Text(this.viewDraft.plan?.explanation ?? '').fontSize(14).lineHeight(21).fontColor(SUB).width('100%')
       }
       ForEach(this.flow.items.slice(0,this.allItems || !this.flow.record.manualPlan?this.flow.items.length:3),
-        (i:Item,j:number)=>{this.card(i,j,this.viewDraft)},(i:Item)=>this.rowKey(i))
+        (i:Item)=>{this.card(i,this.viewDraft)},(i:Item)=>this.rowKey(i))
       if (this.flow.record.manualPlan && this.flow.items.length>3) {
         Button(this.allItems?'收起任务':'查看全部 '+this.flow.items.length+' 项任务').fontSize(14).height(44)
           .backgroundColor(TINT).fontColor(INK).onClick(()=>{this.allItems=!this.allItems})

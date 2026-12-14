@@ -256,6 +256,7 @@ export interface Draft {
   planDeferred?: boolean
   conversation?: Array<ChatTurn>
   wholePlan?: boolean
+  planItemId?: string
   replyOnly?: boolean
   temporaryPreferences?: Preferences | null
   notices?: Array<string>

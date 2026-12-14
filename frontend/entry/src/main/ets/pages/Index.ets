@@ -32,7 +32,6 @@ struct Index {
     this.vm.init(this.getUIContext()).then(()=>launch.connect(this.vm,this.flow))
   }
   aboutToDisappear():void { this.vm.close() }
-  onPageShow():void { this.vm.resume() }
 
   @Builder
   quickPanel() {
@@ -64,7 +63,7 @@ struct Index {
       }
       else if (name==='untimed') { Untimed({vm:this.vm,flow:this.flow}) }
       else if (name==='detail') { Detail({vm:this.vm,route:param,flow:this.flow}) }
-      else if (name==='plan') { Plan({vm:this.vm,route:param,propose:(ids:string[],text:string)=>this.flow.whole(ids,text),flow:this.flow}) }
+      else if (name==='plan') { Plan({vm:this.vm,route:param,propose:(ids:string[],text:string)=>this.flow.whole(ids,text,param.id),flow:this.flow}) }
       else if (name==='history') { History({vm:this.vm,route:param}) }
       else if (name==='changes') { Changes({vm:this.vm,route:param}) }
       else if (name==='source') { SourceInfo({vm:this.vm,route:param}) }

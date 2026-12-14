@@ -48,6 +48,11 @@ export function dateKey(time: number, zone: string): string {
   return iso(wall(time, zone)).slice(0, 10)
 }
 
+/** Follow midnight and timezone changes only when the page already followed today. */
+export function followToday(selected:string,previous:string,today:string):string {
+  return selected===previous?today:selected
+}
+
 export function minuteOf(time: number, zone: string): number {
   const t = new Date(wall(time, zone))
   return t.getUTCHours() * 60 + t.getUTCMinutes()

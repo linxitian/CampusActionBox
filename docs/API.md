@@ -46,7 +46,9 @@ Item 与 Step 的 earliestStartAt 和 executionWindows 表达最早允许开始�
 - `pendingTime` 分别记录实际已知的日期、开始和结束分钟、持续时间以及未能锚定的相对日期。只有开始时间的标记不创建 Block。提醒提前量不作为时长。明确提供截止、执行窗口或主动选择自动规划后，适用的任务才进入求解。
 - `pendingCourses` 保存教师、教室、星期、节次、周次、单双周和学期关联。草稿 `calendar` 支持实际第一周周一、本周教学周、总周数、具体节次与给定时长及课间的节次规律。未完成的共享信息保存在 `pendingCalendars`。按课表最大周次暂取的周数通过 `inferredWeekCount` 提示。
 - `Draft.conversation`、`PreferenceRequest.conversation` 和 `PreferenceResult.conversation` 保存不超过 12 轮，模型仅接收最近 8 轮、每轮问题 900 和答复 480 字以内，当前结构化状态优先。只回答问题时 `replyOnly=true`，客户端只接收对话和递增的草稿版本，保留先前的排程编号和撤销记录。
-- `wholePlan` 表示用户主动规划。语义编辑可以按当前步骤序号增删、修改、重排、拆分、合并、指定前置。已保存步骤的移除必须携带原始版本，排除父任务会同时移除所属删除请求。模型不直接操作数据库。
+- `/ai/preferences/parse` 可选传入含偏移量的 `referenceAt`，以当前作息时区计算“一次”规则。缺省使用服务当前时刻。解析结果不会自动覆盖设置。
+- `/ai/import/analyze` 默认 JSON。客户端声明接受 `application/x-ndjson` 时按行返回阶段，最后一行是草稿或错误。完整帧定义见 OpenAPI 的 `x-ndjson-frame-schema`。客户端只重试临时的 429、502、503、504，最多两次，已开始的流不重放。
+- `wholePlan` 表示用户主动规划。可选 `planItemId` 将本次预览、后续指令和求解范围绑定到所选任务，其他日程作为已有占用。语义编辑可以按当前步骤序号增删、修改、重排、拆分、合并、指定前置。已保存步骤的移除必须携带原始版本，排除父任务会同时移除所属删除请求。模型不直接操作数据库。
 - `plan=null` 允许无时间事项直接保存。`planDeferred=true` 表示当前未能拿到可用的求解结果，具备有效业务变更时允许先保存、随后重试。任何已有方案在确认前都必须校验版本和可行性。
 
 ## 自动重排

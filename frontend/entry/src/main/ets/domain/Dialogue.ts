@@ -5,6 +5,7 @@ import { live } from './Time'
 import { partialDraft } from './Pending'
 
 export function threadKey(d:Draft):string {
+  if (d.planItemId)return 'item:'+d.planItemId
   if (d.wholePlan) return 'plan'
   const items=d.operations.filter(o=>o.op==='UPSERT_ITEM').map(o=>(o as UpsertItem).value.id)
   // A joint conversation is private to this draft, never exposed to a single unrelated item.
@@ -43,15 +44,16 @@ export function participate(i:Item,preferred:number):void {
   i.pendingTime=null
   if (!i.estimatedMinutes)i.estimatedMinutes=i.remainingMinutes=Math.min(30,preferred)
 }
-export function workingDraft(state:State,items:Item[],id:string,whole=false,include:string[]=[]):Draft {
+export function workingDraft(state:State,items:Item[],id:string,whole=false,include:string[]=[],focus=''):Draft {
   const d=partialDraft(state,items,id)
   d.wholePlan=whole
+  if(focus)d.planItemId=focus
   d.conversation=recall(state,threadKey(d))
   for(const o of d.operations)if(o.op==='UPSERT_ITEM') {
     const item=(o as UpsertItem).value
     if (item.pendingTime && ['FLEXIBLE','PROJECT'].includes(item.kind) && include.includes(item.id))
       item.pendingTime=null
   }
-  if (whole) d.summary='整体规划预览'
+  if (whole) d.summary=focus?'任务规划预览':'整体规划预览'
   return d
 }

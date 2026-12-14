@@ -1,3 +1,5 @@
+import { dependencyText, planningReason } from '../domain/PlanView'
+import { remaining } from '../domain/Availability'
 import { ImportFlow } from '../app/ImportFlow'
 import { courseHint, timeHint, weekHint } from '../domain/Pending'
 import { restoreCancelled } from '../domain/Lifecycle'
@@ -43,11 +45,13 @@ export struct Detail {
     return source?.text || (source?.images.length ? source.images.length+' 张原图' : '')
   }
 
-  dependency(x:Step):string {
-    const names=this.vm.schedule.dependencies.filter(e=>e.successorId===x.id)
-      .map(e=>this.vm.schedule.steps.find(s=>s.id===e.predecessorId)?.title || '').filter((s:string)=>s.length>0)
-    return names.length?'先完成 '+names.join('、'):''
-  }
+  @Computed
+  get current():Item {return this.item!}
+
+  @Computed
+  get reasoning():string {return this.item?planningReason(this.vm.data,this.item,this.vm.now):''}
+
+  dependency(x:Step):string {return dependencyText(this.vm.schedule,x.id)}
 
   toggleLock(b:Block):void {
     const lock=b.mobility!=='LOCKED'
@@ -67,60 +71,74 @@ export struct Detail {
   }
 
   @Builder
-  hero(i:Item) {
+  hero() {
     Stack({alignContent:Alignment.BottomEnd}) {
       Image($r('app.media.campus')).width('35%').height(88).objectFit(ImageFit.Contain).opacity(0.88)
         .margin({bottom:8}).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-        .geometryTransition(this.vm.motion(1) && this.vm.day.upcoming?.itemId===i.id?'feature-'+i.id:'')
+        .geometryTransition(this.vm.motion(1) && this.vm.day.upcoming?.itemId===this.current.id?'feature-'+this.current.id:'')
       Column({space:9}) {
         Row({space:9}) {
-          Glyph({icon:i.kind==='COURSE'?$r('app.media.ic_cap'):this.steps.length?$r('app.media.ic_layers'):$r('app.media.ic_note'),tint:INK})
-          Text(i.title).fontSize(24).minFontSize(19).maxFontSize(24).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1)
+          Glyph({icon:this.current.kind==='COURSE'?$r('app.media.ic_cap'):this.steps.length?$r('app.media.ic_layers'):$r('app.media.ic_note'),tint:INK})
+          Text(this.current.title).fontSize(24).minFontSize(19).maxFontSize(24).fontWeight(FontWeight.Bold).fontColor(TEXT).layoutWeight(1)
         }.width('100%')
-        if (i.location) { Text(i.location).fontSize(15).fontColor(SUB) }
-        if (i.relatedCourseId) { Text(this.vm.item(i.relatedCourseId)?.title ?? '').fontSize(14).fontColor(INK) }
+        if (this.current.location) { Text(this.current.location).fontSize(15).fontColor(SUB) }
+        if (this.current.relatedCourseId) { Text(this.vm.item(this.current.relatedCourseId)?.title ?? '').fontSize(14).fontColor(INK) }
       }.width('100%').constraintSize({minHeight:104}).justifyContent(FlexAlign.Center)
         .padding({left:17,right:'35%',top:23,bottom:23}).alignItems(HorizontalAlign.Start)
     }.width('100%').linearGradient({angle:80,colors:[[$r('app.color.ice'),0],[$r('app.color.sky'),1]]})
       .borderRadius(22).clip(true)
-    if (i.description) {
-      Text(i.description).fontSize(16).lineHeight(24).fontColor(TEXT).padding(16).width('100%')
+    if (this.current.description) {
+      Text(this.current.description).fontSize(16).lineHeight(24).fontColor(TEXT).padding(16).width('100%')
         .backgroundColor(CARD).borderRadius(18).copyOption(CopyOptions.LocalDevice)
     }
-    if(i.deadlineAt || i.estimatedMinutes) {
+    if(this.current.deadlineAt || this.current.estimatedMinutes) {
       Row({space:8}) {
-        if (i.deadlineAt) {
+        if (this.current.deadlineAt) {
           Column({space:6}) {
             Text('截止时间').fontSize(13).fontColor(SUB)
-            Text(dateTime(ms(i.deadlineAt),this.vm.zone)).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold)
+            Text(dateTime(ms(this.current.deadlineAt),this.vm.zone)).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold)
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }
-        if (i.estimatedMinutes) {
+        if (this.current.estimatedMinutes) {
           Column({space:6}) {
             Text('预计用时').fontSize(13).fontColor(SUB)
-            Text(duration(i.estimatedMinutes)).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold)
+            Text(duration(this.current.estimatedMinutes)).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold)
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }
+      }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
+    }
+    if(this.current.kind==='PROJECT' || this.current.kind==='FLEXIBLE') {
+      Row({space:8}) {
+        Column({space:6}) {
+          Text('剩余用时').fontSize(13).fontColor(SUB)
+          Text(this.current.estimatedMinutes!==null || this.current.remainingMinutes!==null?duration(remaining(this.current)):'待补充')
+            .fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Column({space:6}) {
+          Text('重要程度').fontSize(13).fontColor(SUB)
+          Text(String(this.current.prioritySource==='USER'?this.current.priority:this.current.importance ?? this.current.priority)+' / 100')
+            .fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
     }
   }
 
   @Builder
-  stepSection(i:Item) {
+  stepSection() {
     Column({space:8}) {
       Row() {
         Text('步骤与依赖').fontSize(18).fontWeight(FontWeight.Bold).fontColor(TEXT)
         Blank()
-        if(live(i.status)) {
+        if(live(this.current.status)) {
           Button('添加步骤').height(36).fontSize(14).backgroundColor(TINT).fontColor(INK)
-            .responseRegion({x:0,y:-6,width:'100%',height:48}).onClick(()=>this.vm.go('edit',i.id,'addStep'))
+            .responseRegion({x:0,y:-6,width:'100%',height:48}).onClick(()=>this.vm.go('edit',this.current.id,'addStep'))
         }
       }.width('100%')
       if (this.steps.length) {
         Row({space:8}) {
-          Progress({value:progress(this.vm.schedule,i.id),total:100,type:ProgressType.Linear})
+          Progress({value:progress(this.vm.schedule,this.current.id),total:100,type:ProgressType.Linear})
             .color(BLUE).backgroundColor(LINE).layoutWeight(1).style({strokeWidth:8})
-          Text(progress(this.vm.schedule,i.id)+'%').fontWeight(FontWeight.Medium).fontColor(TEXT).fontSize(15)
+          Text(progress(this.vm.schedule,this.current.id)+'%').fontWeight(FontWeight.Medium).fontColor(TEXT).fontSize(15)
         }
         ForEach(this.steps,(x:Step,j:number)=>{
           Row({space:8}) {
@@ -131,11 +149,11 @@ export struct Detail {
               Text('预计 '+duration(x.estimatedMinutes)+(this.dependency(x)?' · '+this.dependency(x):''))
                 .fontSize(12).fontColor(SUB)
             }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>{
-              if(live(i.status) && live(x.status))this.vm.go('edit',i.id,x.id)
+              if(live(this.current.status) && live(x.status))this.vm.go('edit',this.current.id,x.id)
               else if (x.status==='COMPLETED')this.vm.go('history','steps')
             })
-            if (live(i.status) || x.status==='COMPLETED') {
-              CircleAction({vm:this.vm,item:i,stepId:x.id,done:x.status==='COMPLETED'})
+            if (live(this.current.status) || x.status==='COMPLETED') {
+              CircleAction({vm:this.vm,item:this.current,stepId:x.id,done:x.status==='COMPLETED'})
             }
           }.width('100%')
         },(x:Step)=>x.id+'-'+x.revision+'-'+this.dependency(x))
@@ -164,17 +182,17 @@ export struct Detail {
   }
 
   @Builder
-  scheduleSection(i:Item) {
+  scheduleSection() {
     Column() {
-      MenuLine({title:'计划安排',icon:$r('app.media.ic_calendar'),badge:this.events.length+' 个时段',press:()=>this.vm.go('plan',i.id)})
+      MenuLine({title:'计划安排',icon:$r('app.media.ic_calendar'),badge:this.events.length+' 个时段',press:()=>this.vm.go('plan',this.current.id)})
       ForEach(this.events,(b:Block)=>{
         Row({space:6}) {
           Column({space:5}) {
-            Text(dateTime(ms(b.startAt),this.vm.zone)+' – '+timeLabel(b,this.vm.zone).slice(-5))
+            Text(dateTime(ms(b.startAt),this.vm.zone)+timeLabel(b,this.vm.zone).slice(5))
               .fontSize(15).fontColor(b.status==='BLOCKED'?DANGER:TEXT).fontWeight(FontWeight.Medium)
-            Text(b.status==='BLOCKED'?'锁定时间被占用，请手动调整':
+            Text(b.status==='BLOCKED'?'锁定时段与日程或前置步骤冲突，请调整':
               b.stepId?title(this.vm.schedule,b):locationOf(this.vm.schedule,b)||'在课表中定位').fontSize(13).fontColor(SUB)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start).onClick(()=>this.vm.locate(b,i.id))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start).onClick(()=>this.vm.locate(b,this.current.id))
           if (b.mobility!=='IMMUTABLE' && occupied(b)) {
             IconButton({icon:b.mobility==='LOCKED'?$r('app.media.ic_lock'):$r('app.media.ic_unlock'),
               label:b.mobility==='LOCKED'?'解除锁定':'锁定',tint:INK,px:18,press:()=>this.toggleLock(b)})
@@ -192,80 +210,84 @@ export struct Detail {
   }
 
   @Builder
-  body(i:Item) {
+  body() {
     Scroll() {
       Column({space:14}) {
-        this.hero(i)
-        if (this.vm.data.missed[i.id]>=2 && live(i.status)) {
+        this.hero()
+        if (this.vm.data.missed[this.current.id]>=2 && live(this.current.status)) {
           Column({space:10}) {
             Text('已多次错过时段').fontSize(17).fontWeight(FontWeight.Bold).fontColor(TEXT).width('100%')
             Text('进度尚未确认，自动补排已暂停。可以编辑剩余用时，或按现有用时继续。')
               .fontSize(14).fontColor(SUB).width('100%')
             MainButton({label:'按剩余时长继续安排',secondary:true,press:()=>{
-              const a=action(this.vm.data,'ACK_PROGRESS','已恢复自动安排',i.id)
-              a.affected=[i.id]
+              const a=action(this.vm.data,'ACK_PROGRESS','已恢复自动安排',this.current.id)
+              a.affected=[this.current.id]
               this.vm.commit(a,()=>{},false).then((ok:boolean)=>{
                 if (ok)this.vm.notify(a.description)
               })
             }})
           }.padding(16).width('100%').borderRadius(18).backgroundColor(CARD)
         }
-        if (i.pendingTime || i.pendingCourses?.length) {
+        if (this.current.pendingTime || this.current.pendingCourses?.length) {
           Column({space:6}) {
-            if (i.pendingTime) {
-              MenuLine({title:'信息待定',detail:timeHint(i.pendingTime),icon:$r('app.media.ic_clock'),
-                press:()=>this.vm.go('edit',i.id)})
+            if (this.current.pendingTime) {
+              MenuLine({title:'信息待定',detail:timeHint(this.current.pendingTime),icon:$r('app.media.ic_clock'),
+                press:()=>this.vm.go('edit',this.current.id)})
             }
-            ForEach(i.pendingCourses ?? [],(r:PendingCourse)=>{
+            ForEach(this.current.pendingCourses ?? [],(r:PendingCourse)=>{
               MenuLine({title:courseHint(r),detail:[weekHint(r),r.teacher,r.location].filter(v=>!!v).join(' · '),
-                icon:$r('app.media.ic_cap'),press:()=>this.vm.go('edit',i.id,r.id)})
+                icon:$r('app.media.ic_cap'),press:()=>this.vm.go('edit',this.current.id,r.id)})
             },(r:PendingCourse)=>JSON.stringify(r))
-            if(live(i.status)) {
-              Button('告诉 AI 如何调整').height(44).fontColor(INK).fontSize(15).backgroundColor(TINT)
-                .onClick(()=>this.flow.supplement(i.id))
+            if(live(this.current.status)) {
+              Button('告诉 AI 如何调整').height(48).fontColor(INK).fontSize(15).backgroundColor(TINT)
+                .onClick(()=>this.flow.supplement(this.current.id))
             }
           }.width('100%').backgroundColor(CARD).padding({bottom:12}).borderRadius(18)
         }
         if (this.rules.length) { this.courseSection() }
-        if (i.kind==='FLEXIBLE' || i.kind==='PROJECT') {
-          if(!i.pendingTime && live(i.status)) {
+        if (this.current.kind==='FLEXIBLE' || this.current.kind==='PROJECT') {
+          if(!this.current.pendingTime && live(this.current.status)) {
             MenuLine({title:'与 AI 调整任务',detail:'修改步骤、用时、前置关系或执行时段',
-              icon:$r('app.media.ic_layers'),press:()=>this.flow.supplement(i.id)})
+              icon:$r('app.media.ic_layers'),press:()=>this.flow.supplement(this.current.id)})
               .backgroundColor(TINT).borderRadius(18)
           }
-          this.stepSection(i)
+          this.stepSection()
+          if(this.reasoning) {
+            Column({space:6}) {
+              Text('安排依据').fontSize(16).fontWeight(FontWeight.Medium).fontColor(TEXT).width('100%')
+              Text(this.reasoning).fontSize(14).fontColor(SUB).width('100%')
+            }.width('100%').padding(16).borderRadius(18).backgroundColor(CARD)
+          }
         }
-        if(!i.pendingTime && (i.kind!=='COURSE' || this.rules.length)) { this.scheduleSection(i) }
+        if(!this.current.pendingTime && (this.current.kind!=='COURSE' || this.rules.length)) { this.scheduleSection() }
         Column() {
-          if (live(i.status)) {
-            MenuLine({title:'提醒设置',icon:$r('app.media.ic_bell'),detail:i.reminderMinutes===-1?'不提醒':
-              i.reminderMinutes!=null?'提前 '+i.reminderMinutes+' 分钟':'使用个人偏好',press:()=>this.vm.go('edit',i.id)})
+          if (live(this.current.status)) {
+            MenuLine({title:'提醒设置',icon:$r('app.media.ic_bell'),detail:this.current.reminderMinutes===-1?'不提醒':
+              this.current.reminderMinutes!=null?'提前 '+this.current.reminderMinutes+' 分钟':'使用个人偏好',press:()=>this.vm.go('edit',this.current.id)})
           }
           if (this.original) {
-            MenuLine({title:'原始信息',icon:$r('app.media.ic_layers'),detail:this.original,press:()=>this.vm.go('source',i.id)})
+            MenuLine({title:'原始信息',icon:$r('app.media.ic_layers'),detail:this.original,press:()=>this.vm.go('source',this.current.id)})
           }
-          if (live(i.status)) {
-            MenuLine({title:'取消安排',icon:$r('app.media.ic_close'),destructive:true,press:()=>this.vm.remove(i.id,false)})
+          if (live(this.current.status)) {
+            MenuLine({title:'取消安排',icon:$r('app.media.ic_close'),destructive:true,press:()=>this.vm.remove(this.current.id,false)})
           }
-          MenuLine({title:'删除整项',icon:$r('app.media.ic_trash'),destructive:true,press:()=>this.vm.remove(i.id,true)})
+          MenuLine({title:'删除整项',icon:$r('app.media.ic_trash'),destructive:true,press:()=>this.vm.remove(this.current.id,true)})
         }.backgroundColor(CARD).borderRadius(18)
       }.width('100%').padding({left:20,right:20,bottom:24})
     }.layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
-    if(i.kind!=='COURSE' && live(i.status)) {
-      Row() {
-        CircleAction({vm:this.vm,item:i})
-        MainButton({label:'标记为完成',press:()=>this.vm.complete(i.id)}).layoutWeight(1)
-      }.padding({left:12,right:20,top:8,bottom:12}).width('100%')
-    } else if(i.status==='CANCELLED') {
+    if(this.current.kind!=='COURSE' && live(this.current.status)) {
+      MainButton({label:'标记为完成',press:()=>this.vm.complete(this.current.id)})
+        .padding({left:20,right:20,top:8,bottom:12})
+    } else if(this.current.status==='CANCELLED') {
       MainButton({label:'恢复已取消的安排',press:()=>{
-        const a=action(this.vm.data,'RESTORE_CANCELLED','已恢复安排',i.id,'TASK_REOPENED')
-        a.affected=[i.id]
-        this.vm.commit(a,(s:State)=>restoreCancelled(s,i.id))
+        const a=action(this.vm.data,'RESTORE_CANCELLED','已恢复安排',this.current.id,'TASK_REOPENED')
+        a.affected=[this.current.id]
+        this.vm.commit(a,(s:State)=>restoreCancelled(s,this.current.id))
       }}).padding(16)
-    } else if(i.status==='COMPLETED' || i.status==='ARCHIVED') {
-      MainButton({label:'恢复到待办',press:()=>this.vm.restore(i.id)}).padding(16)
+    } else if(this.current.status==='COMPLETED' || this.current.status==='ARCHIVED') {
+      MainButton({label:'恢复到待办',press:()=>this.vm.restore(this.current.id)}).padding(16)
     } else if (this.rules.length && this.events.length) {
-      MainButton({label:'在课表中定位',press:()=>this.vm.locate(this.events[0],i.id)}).padding(16)
+      MainButton({label:'在课表中定位',press:()=>this.vm.locate(this.events[0],this.current.id)}).padding(16)
     }
   }
 
@@ -274,9 +296,7 @@ export struct Detail {
       PageBar({vm:this.vm,title:this.rules.length?'课程详情':this.steps.length?'目标详情':'事项详情',
         actionText:this.item && live(this.item.status)?'编辑':'',action:()=>this.vm.go('edit',this.route.id)})
       if (this.item && !this.vm.data.deleted[this.route.id]) {
-        ForEach([this.item],(v:Item)=>{
-          this.body(v)
-        },(v:Item)=>v.id+'-'+v.revision)
+        this.body()
       } else {
         Empty({title:'内容已移除',info:'返回查看最新安排。'})
       }

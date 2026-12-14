@@ -84,3 +84,56 @@ test('preference preview lists actual deltas and separates one day from repeatin
   assert.match(lines[1],/45 分钟/)
   assert.match(preferenceChanges(next,old)[0],/移除/)
 })
+
+import {followToday} from '../../frontend/entry/src/main/ets/domain/Time.ts'
+import {validImageUri} from '../../frontend/entry/src/main/ets/domain/Share.ts'
+import {taskList,taskSection} from '../../frontend/entry/src/main/ets/domain/Views.ts'
+import {departures,includeDeparting} from '../../frontend/entry/src/main/ets/domain/Transitions.ts'
+
+test('follow midnight only for today and retain explicitly selected days',()=>{
+  const a='2026-12-31',b='2027-01-01'
+  assert.equal(followToday(a,a,b),b)
+  assert.equal(followToday('',a,b),'')
+  assert.equal(followToday('2026-12-23',a,b),'2026-12-23')
+  assert.equal(followToday(b,b,a),a)
+})
+test('image shares accept hyphenated file authorities and reject traversal or remote paths',()=>{
+  assert.equal(validImageUri('file://com.test-photos.media/Photo/0001.jpg'),true)
+  for(const uri of ['file:///etc/path','https://example.com/p.png','file://media/../1','file://media/%2e%2e/s','file://media/a%2fb','file://media/'])
+    assert.equal(validImageUri(uri),false,uri)
+})
+test('task sections and completion animation use identical course and search filters',()=>{
+  const state=emptyState(now,'Asia/Shanghai'), s=state.schedule
+  const course=newItem('course','课程','COURSE',s.preferences)
+  const a=newItem('a','甲任务','FLEXIBLE',s.preferences),b=newItem('b','乙任务','FLEXIBLE',s.preferences)
+  const c=newItem('c','丙任务','FLEXIBLE',s.preferences)
+  for(const i of [a,b,c])i.estimatedMinutes=i.remainingMinutes=30
+  b.relatedCourseId=c.relatedCourseId=course.id
+  s.items.push(course,a,b,c)
+  s.blocks.push(newBlock('b1',b,now+60*MINUTE,now+90*MINUTE))
+  const rows=taskList(state,now,0,'任务','course')
+  assert.deepEqual(rows.map(r=>r.item.id),['c','b'])
+  assert.deepEqual(rows.map((r,j)=>taskSection(rows,j)),['需要关注','其他事项'])
+  const next=copy(state)
+  finish(next,action('finish',0,'COMPLETE'),'b')
+  const out=departures(state,next,new Set(['b']),'',[],rows)
+  assert.equal(out[0].tasks[0].position,1)
+  assert.deepEqual(includeDeparting(taskList(next,now,0,'任务','course'),out[0].tasks,r=>r.item.id).map(r=>r.item.id),['c','b'])
+  assert.equal(taskSection(taskList(next,now,2,'','course'),0),'')
+  assert.deepEqual(taskList(next,now,0,'乙','course'),[])
+})
+
+test('highlight ignores JSON field order and equivalent timezone offsets, tracks only moved block owner',()=>{
+  const state=emptyState(now),s=state.schedule
+  const i=newItem('one','甲','FLEXIBLE',s.preferences), j=newItem('two','乙','FLEXIBLE',s.preferences)
+  i.deadlineAt='2026-11-30T12:00:00+08:00'
+  s.items.push(i,j)
+  const block=newBlock('move',j,now+60*MINUTE,now+90*MINUTE)
+  const d=partialDraft(state,s.items,'d')
+  const next=copy(d)
+  next.operations[0].value=Object.fromEntries(Object.entries(i).reverse())
+  next.operations[0].value.deadlineAt='2026-11-30T04:00:00.000Z'
+  assert.deepEqual(changedTargets(d,next,[block]),[])
+  next.plan={operations:[{op:'MOVE_BLOCK',blockId:'move',startAt:'2026-11-30T06:00Z',endAt:'2026-11-30T06:30Z'}]}
+  assert.deepEqual(changedTargets(d,next,[block]),['two'])
+})

@@ -8,7 +8,7 @@ import { assertDomain, protectCalendar, requireRule } from '../domain/Rules'
 import { reconcileDesired } from '../domain/Reminder'
 import { compensate, delta, equal, fixedBefore, normalizeUpdates } from '../domain/Changes'
 import { iso, live, DAY } from '../domain/Time'
-import { loadState, persist, revision } from './Storage'
+import { latestPlan, loadState, persist, revision } from './Storage'
 import type { Driver, Row } from './Storage'
 
 function change(row:Row):Change {
@@ -71,7 +71,11 @@ export class Repository {
           const slot=state.schedule.blocks.find(b=>b.id===action.target)
           if (slot) delete state.missed[slot.itemId]
         }
-        if (action.type==='MANUAL_PLAN')state.missed={}
+        if (action.type==='MANUAL_PLAN') {
+          const focus=action.approvedDraft?.draft?.planItemId
+          if(focus)delete state.missed[focus]
+          else state.missed={}
+        }
         if (action.type==='IMPORT' && action.plan) {
           for (const op of action.plan.operations) {
             const b='block' in op?op.block:'startAt' in op?state.schedule.blocks.find(v=>v.id===op.blockId):undefined
@@ -114,7 +118,10 @@ export class Repository {
         await persist(tx,old,state,action.at)
         await tx.run('INSERT INTO change_logs(id,operation_id,command_type,actor,before_json,after_json,data_revision,created_at) VALUES(?,?,?,?,?,?,?,?)',
           [action.id,action.id,action.type,action.actor,before,after,state.schedule.revision,action.at])
-        if (action.undoId) await tx.run('UPDATE change_logs SET undone_by=? WHERE id=? AND undone_by IS NULL',[action.id,action.undoId])
+        if (action.undoId) {
+          await tx.run('UPDATE change_logs SET undone_by=? WHERE id=? AND undone_by IS NULL',[action.id,action.undoId])
+          state.lastPlan=await latestPlan(tx)
+        }
         if (action.plan) {
           await tx.run("INSERT INTO plan_runs(id,request_id,base_revision,applied_revision,reason,solver_status,state,result_json,created_at) VALUES(?,?,?,?,?,?,'APPLIED',?,?)",
             [action.id,action.plan.requestId,action.base,state.schedule.revision,action.reason,action.plan.solverStatus,

@@ -95,6 +95,7 @@ export function totals(state:State,now:number,days=7):Totals {
 }
 
 export interface TaskRow {
+  attention?:boolean
   item:Item
   subtitle:string
   risk:string
@@ -136,6 +137,28 @@ export function tasks(s:Snapshot,now:number,filter=0,q='',related=''):TaskRow[] 
   }
   return output.sort((a,b)=>a.bucket-b.bucket||b.score-a.score||
     (a.next?ms(a.next.startAt):Infinity)-(b.next?ms(b.next.startAt):Infinity)||a.item.id.localeCompare(b.item.id))
+}
+
+// The list and its departure animation must use the very same filter and partition.
+export function taskList(state:State,now:number,filter:number,search:string,course:string):TaskRow[] {
+  const s=state.schedule
+  const related=course && s.items.some(i=>i.id===course && i.kind==='COURSE' && live(i.status) && !state.deleted[i.id])?course:''
+  const rows=tasks(s,now,filter,search,related).filter(r=>!state.deleted[r.item.id] ||
+    (filter===2 && state.completions.some(e=>e.itemId===r.item.id && !e.revokedAt && !e.stepId)))
+  if(filter!==0)return rows
+  const attention:TaskRow[]=[],others:TaskRow[]=[]
+  for(const r of rows) {
+    r.attention=!!(r.urgent || r.risk || r.missing>0 || r.item.pendingTime || state.missed[r.item.id]>=2)
+    if(r.attention)attention.push(r)
+    else others.push(r)
+  }
+  return attention.concat(others)
+}
+
+export function taskSection(rows:TaskRow[],index:number):string {
+  const r=rows[index]
+  if(!r || r.attention===undefined || (index>0 && rows[index-1].attention===r.attention))return ''
+  return r.attention?'需要关注':'其他事项'
 }
 
 export interface TimelineNote {
@@ -306,6 +329,6 @@ export function weekDates(day:string,weekStart:number,onlyDay=false):string[] {
 export function reasonText(code:string):string {
   const reason:Record<string,string>={NO_WINDOW:'没有合适的连续空档',DEADLINE_PASSED:'截止时间已过，请核对',
     DEPENDENCY:'前置步骤还无法完整安排',DAILY_LIMIT:'达到每日任务上限',LOCK_CONFLICT:'锁定时间需要手动处理',
-    OUTSIDE_HORIZON:'当前规划期内时间不足',SOLVER_LIMIT:'暂未找到完整方案',MISSING_DATA:'需要补充估时'}
+    OUTSIDE_HORIZON:'当前规划期内时间不足',SOLVER_LIMIT:'暂未找到完整方案',MISSING_DATA:'需要补充估时',PAUSED:'请先核对错过的任务进度',PENDING:'等待可用的执行时段'}
   return reason[code] ?? '尚未安排'
 }

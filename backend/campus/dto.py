@@ -237,6 +237,7 @@ class Draft(Wire):
     planDeferred: bool | None = None
     conversation: list[ChatTurn] | None = None
     wholePlan: bool | None = None
+    planItemId: Annotated[str, Field(min_length=1, max_length=128)] | None = None
     replyOnly: bool | None = None
     temporaryPreferences: Preferences | None = None
     notices: list[str] | None = None

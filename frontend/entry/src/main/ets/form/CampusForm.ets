@@ -1,4 +1,7 @@
 import { FormExtensionAbility, formBindingData, formInfo, formProvider } from '@kit.FormKit'
+import { systemDateTime } from '@kit.BasicServicesKit'
+import { configureZone } from '../domain/Time'
+import { FILES } from '../domain/Migrations'
 import { Want } from '@kit.AbilityKit'
 import { relationalStore as rdb } from '@kit.ArkData'
 import { ArkDriver } from '../data/ArkDriver'
@@ -21,7 +24,8 @@ export default class CampusForm extends FormExtensionAbility {
       const db=await rdb.getRdbStore(this.context,{name:'CampusActionBox.db',securityLevel:rdb.SecurityLevel.S3,
         encrypt:true,allowRebuild:false})
       try {
-        if (db.version<1) return
+        if (db.version!==FILES.length) return
+        configureZone(systemDateTime.getTimezoneSync())
         const state=await loadState(new ArkDriver(db),Date.now())
         await formProvider.updateForm(id,formBindingData.createFormBindingData(nextAction(state,Date.now())))
       } finally {await db.close()}

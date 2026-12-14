@@ -1397,6 +1397,11 @@
         "wholePlan": {
           "type": "boolean"
         },
+        "planItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
         "replyOnly": {
           "type": "boolean"
         },

@@ -22,6 +22,12 @@ const nullable = (v: Value): number | null => v == null ? null : Number(v)
 const date = (v: Value): string | null => v == null ? null : iso(Number(v))
 const bool = (v: boolean): number => v ? 1 : 0
 
+export async function latestPlan(db:Connection):Promise<PlanResult|null> {
+  const history=await db.rows("SELECT p.result_json FROM plan_runs p LEFT JOIN change_logs c ON p.id=c.id "+
+    "WHERE p.state='APPLIED' AND c.undone_by IS NULL ORDER BY p.applied_revision DESC LIMIT 1")
+  return history.length?JSON.parse(str(history[0].result_json)) as PlanResult:null
+}
+
 function session(row: Row): SessionPolicy {
   return {splittable:!!row.splittable, minMinutes:Number(row.min_session_minutes),
     preferredMinutes:Number(row.preferred_session_minutes), maxMinutes:Number(row.max_session_minutes)}
@@ -131,8 +137,7 @@ export async function loadState(db: Connection, now: number): Promise<State> {
     if(content.historical)reminder.historical=true
     return reminder
   })
-  const history = await db.rows("SELECT result_json FROM plan_runs WHERE state='APPLIED' ORDER BY applied_revision DESC LIMIT 1")
-  if (history.length) state.lastPlan = JSON.parse(str(history[0].result_json)) as PlanResult
+  state.lastPlan=await latestPlan(db)
   requireRule(await revision(db) === first, '读取期间数据已变化，请重试')
   return state
 }

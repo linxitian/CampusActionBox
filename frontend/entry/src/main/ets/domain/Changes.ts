@@ -1,6 +1,6 @@
 import type { Action, State, Change, Options } from './State'
 import { copy } from './State'
-import type { Block, CalendarHint, CourseException, CourseRule, Dependency, Item, Preferences, Semester, Step } from './Contracts'
+import type { Block, CalendarHint, CourseException, CourseRule, Dependency, Item, Preferences, Semester, Step, Unscheduled } from './Contracts'
 import { requireRule } from './Rules'
 import { endSlots, reopen } from './Lifecycle'
 import { iso, ms, occupied } from './Time'
@@ -33,7 +33,18 @@ function orders(rows:Step[],other:Step[]):StepOrder[] {
   return output
 }
 
+export interface ChangeNotes {
+  repeatedSource:boolean
+  similar:number
+  deferred:boolean
+  missingInfo:number
+  unscheduled:Unscheduled[]
+  explanation:string
+  warnings:string[]
+}
+
 export interface Delta {
+  notes?:ChangeNotes
   stepOrder?:StepOrder[]
   items: Item[]
   steps: Step[]
@@ -115,7 +126,18 @@ export function delta(a: State,b: State,action:Action):Delta {
     if (a.deleted[i.id]) deleted[i.id]=a.deleted[i.id]
     if (a.sourceIds[i.id]) sourceIds[i.id]=a.sourceIds[i.id]
   }
-  return {items,stepOrder:orders(x.steps,y.steps),steps:diff(x.steps,y.steps),blocks:diff(x.blocks,y.blocks),courseRules:diff(x.courseRules,y.courseRules),
+  const record=action.approvedDraft
+  const draft=record?.draft
+  const notes:ChangeNotes|undefined=x.revision>y.revision && (draft || action.plan)?{
+    repeatedSource:!!record?.repeatedSource,
+    similar:draft?.ambiguities.filter(v=>v.field==='duplicate').length ?? 0,
+    deferred:!!draft?.planDeferred,
+    missingInfo:items.filter(i=>!!i.pendingTime || !!i.pendingCourses?.length).length,
+    unscheduled:action.plan?.unscheduled ?? [],
+    explanation:action.plan?.explanation ?? '',
+    warnings:Array.from(new Set([...(draft?.notices ?? []),...(action.plan?.warnings ?? [])])).slice(0,8)
+  }:undefined
+  return {items,notes,stepOrder:orders(x.steps,y.steps),steps:diff(x.steps,y.steps),blocks:diff(x.blocks,y.blocks),courseRules:diff(x.courseRules,y.courseRules),
     courseExceptions:diff(x.courseExceptions,y.courseExceptions),semesters:diff(x.semesters,y.semesters),
     pendingCalendars:diff(x.pendingCalendars ?? [],y.pendingCalendars ?? []),
     dependencies:x.dependencies.filter(d=>!y.dependencies.some(o=>equal(o,d))),

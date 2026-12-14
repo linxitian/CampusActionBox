@@ -3,10 +3,11 @@ import { ImportFlow } from '../app/ImportFlow'
 import { workItems, planSummary } from '../domain/Dialogue'
 import { numberField } from '../domain/Editor'
 import { Model, Route, action } from '../app/Model'
-import { title, dateTime, dayTitle, timeLabel, reasonText, duration, tasks, md } from '../domain/Views'
-import { dateKey, at, live, ms, hm, minuteOf, calendar, DAY, occupied } from '../domain/Time'
-import { parseDelta } from '../domain/Changes'
-import { Change, Completion, State } from '../domain/State'
+import { title, dateTime, dayTitle, reasonText, duration, md } from '../domain/Views'
+import { dateKey, at, hm, minuteOf, DAY } from '../domain/Time'
+import { changeCard, ChangeCard, ChangeLine, lastAdjustment } from '../domain/ChangeView'
+import { PlanDay, planDays, pendingWork, blockInfo, scheduledMinutes, dependencyText } from '../domain/PlanView'
+import { Completion, State } from '../domain/State'
 import { Block, Item, Unscheduled } from '../domain/Contracts'
 import { availableMinutes } from '../domain/Availability'
 import { Trend } from './Profile'
@@ -183,12 +184,14 @@ export struct Plan {
   @Local wish:string=''
   @Local choose:boolean=false
   @Computed
+  get candidates():Item[] {return workItems(this.vm.data).filter(i=>!this.route.id || i.id===this.route.id)}
+  @Computed
   get options():Item[] {
-    return workItems(this.vm.data).filter(i=>i.pendingTime && i.pendingTime.startMinute===null &&
+    return this.candidates.filter(i=>i.pendingTime && i.pendingTime.startMinute===null &&
       !this.vm.data.options.hiddenPending?.includes(i.id))
   }
   @Computed
-  get readyCount():number {return workItems(this.vm.data).filter(i=>!i.pendingTime).length}
+  get readyCount():number {return this.candidates.filter(i=>!i.pendingTime).length}
   toggle(id:string):void {
     this.included=this.included.includes(id)?this.included.filter(v=>v!==id):this.included.concat([id])
   }
@@ -200,23 +203,24 @@ export struct Plan {
         Text('AI 自动规划').fontSize(18).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1)
         Text((this.readyCount+this.included.length)+' 项参与').fontSize(13).fontColor(INK)
       }.width('100%')
-      Text('自动拆解任务并估时，保留已有步骤。按先后顺序避开课程、休息和已确定的安排，先预览再应用。')
+      Text(this.route.id?'仅规划这项任务。保留其他日程，按步骤先后安排时间，先预览再应用。':
+        '自动拆解任务并估时，保留已有步骤。按先后顺序避开课程、休息和已确定的安排，先预览再应用。')
         .fontColor(SUB).fontSize(14).lineHeight(21).width('100%')
       if (this.options.length) {
         Row() {
           Text('选择时间未定的任务').layoutWeight(1).fontColor(INK).fontSize(15)
           Text(this.included.length+' / '+this.options.length).fontSize(13).fontColor(SUB)
           Glyph({icon:$r('app.media.ic_next'),tint:SUB,px:16}).rotate({angle:this.choose?90:0})
-        }.height(42).width('100%').onClick(()=>{this.choose=!this.choose})
+        }.constraintSize({minHeight:48}).width('100%').onClick(()=>{this.choose=!this.choose})
         if(this.choose || !this.readyCount) {
           ForEach(this.options,(i:Item)=>{
             Row({space:10}) {
               Text(i.title).fontSize(15).fontColor(TEXT).maxLines(2).layoutWeight(1)
               if(i.estimatedMinutes) {Text(duration(i.estimatedMinutes)).fontSize(13).fontColor(SUB)}
-              Checkbox().select(this.included.includes(i.id)).onChange((v:boolean)=>{
+              Checkbox().accessibilityText('将'+i.title+'纳入本次规划').select(this.included.includes(i.id)).onChange((v:boolean)=>{
                 if(v!==this.included.includes(i.id))this.toggle(i.id)
               })
-            }.width('100%').constraintSize({minHeight:44})
+            }.width('100%').constraintSize({minHeight:48})
           },(i:Item)=>i.id+'-'+i.revision)
         }
       }
@@ -227,35 +231,60 @@ export struct Plan {
   @Computed
   get period():number {return this.vm.data.lastPlan?.horizonDays ?? 7}
   @Computed
-  get arranged():Block[] {
-    return calendar(this.vm.schedule,this.vm.now,this.vm.now+this.period*DAY).filter(b=>!this.route.id || b.itemId===this.route.id)
-  }
+  get days():PlanDay[] {return planDays(this.vm.schedule,this.vm.now,this.vm.now+this.period*DAY,this.route.id)}
   @Computed
   get free():number {
-    return availableMinutes(this.vm.schedule,this.vm.now,this.vm.now+this.period*DAY)
+    const end=this.vm.now+this.period*DAY
+    return this.route.id?scheduledMinutes(this.days,this.vm.now,end):availableMinutes(this.vm.schedule,this.vm.now,end)
   }
   @Computed
-  get pending():Unscheduled[] {
-    const pending:Unscheduled[]=[]
-    const plan=this.vm.data.lastPlan
-    for (const r of tasks(this.vm.schedule,this.vm.now,3)) {
-      if (r.item.pendingTime)continue
-      const known=plan?.unscheduled.filter(v=>v.itemId===r.item.id) ?? []
-      if (known.length) pending.push(...known)
-      else pending.push({itemId:r.item.id,stepId:null,remainingMinutes:r.missing,reason:'PENDING'})
-    }
-    return pending
+  get pending():Unscheduled[] {return pendingWork(this.vm.data,this.vm.now,this.route.id)}
+  @Computed
+  get recent():ChangeCard|undefined {return lastAdjustment(this.vm.changes,this.vm.schedule,this.route.id)}
+
+  dateKeyFor(day:PlanDay):string {
+    return day.date+'-'+JSON.stringify(day.blocks.map(b=>[b.id,b.revision,title(this.vm.schedule,b),blockInfo(this.vm.schedule,b)]))
+  }
+
+  undoRecent():void {
+    const card=this.recent
+    if(!card || !card.canUndo)return
+    const id=card.change.id
+    if(card.multiple || card.change.type==='IMPORT') {
+      this.vm.confirm('撤销整次变更？',card.description+'。这会一并撤销本次操作中的全部修改。','撤销整次变更',()=>this.vm.undo(id))
+    } else this.vm.undo(id)
+  }
+
+  @Builder
+  adjustment() {
+    Column({space:10}) {
+      Row() {
+        Text('最近调整').fontSize(18).fontColor(TEXT).fontWeight(FontWeight.Bold).layoutWeight(1)
+        if(this.recent?.canUndo) {
+          Button('撤销这次调整').fontSize(14).fontColor(INK).backgroundColor(TINT).height(48)
+            .onClick(()=>this.undoRecent())
+        }
+      }.width('100%')
+      ForEach(this.recent?.lines.slice(0,3) ?? [],(row:ChangeLine)=>{
+        Text(row.label).fontSize(14).fontColor(TEXT).width('100%')
+      },(row:ChangeLine)=>this.recent?.change.id+'-'+row.key)
+      if((this.recent?.lines.length ?? 0)>3) {
+        Button('查看完整变更').fontSize(14).fontColor(INK).backgroundColor(TINT).height(48)
+          .onClick(()=>this.vm.go('changes',this.recent?.change.id ?? ''))
+      }
+    }.width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
   }
   build() {
     Column() {
-      PageBar({vm:this.vm,title:'时间规划',actionText:'变更记录',action:()=>this.vm.go('changes')})
+      PageBar({vm:this.vm,title:'时间规划',actionText:'变更记录',action:()=>this.vm.go('changes','',this.route.id)})
       Scroll() {
         Column({space:16}) {
           Column({space:14}) {
+            if(this.route.id) {Text(this.vm.item(this.route.id)?.title ?? '').fontSize(19).fontWeight(FontWeight.Bold).width('100%').fontColor(TEXT)}
             SectionTitle({title:'未来 '+this.period+' 天',trailing:'查看偏好',press:()=>this.vm.go('settings','schedule')})
             Row() {
-              Metric({animate:!!this.vm.motion(1),value:duration(this.free),caption:'可用时间',px:17}).layoutWeight(1)
-              Metric({animate:!!this.vm.motion(1),value:String(this.arranged.length),caption:'日程时段',px:17}).layoutWeight(1)
+              Metric({animate:!!this.vm.motion(1),value:duration(this.free),caption:this.route.id?'已安排时长':'可用时间',px:17}).layoutWeight(1)
+              Metric({animate:!!this.vm.motion(1),value:String(this.days.reduce((n:number,d:PlanDay)=>n+d.blocks.length,0)),caption:'日程时段',px:17}).layoutWeight(1)
               Metric({animate:!!this.vm.motion(1),value:duration(this.pending.reduce((n:number,v:Unscheduled)=>n+v.remainingMinutes,0)),caption:'待安排',px:17})
                 .layoutWeight(1)
             }.width('100%')
@@ -263,7 +292,7 @@ export struct Plan {
               this.vm.schedule.preferences.breakMinutes+' 分钟。').fontSize(14).fontColor(SUB).width('100%')
           }.backgroundColor(TINT).width('100%').borderRadius(20).padding(16)
           if(this.options.length || this.readyCount) {this.assistant()}
-          if (this.vm.data.lastPlan) {
+          if (!this.route.id && this.vm.data.lastPlan) {
             Text(planSummary(this.vm.data.lastPlan)).fontColor(INK).fontSize(15).width('100%')
             Text(this.vm.data.lastPlan?.explanation ?? '').fontColor(TEXT).fontSize(15).width('100%')
             ForEach(this.vm.data.lastPlan?.warnings ?? [],(w:string)=>{Text(w).fontColor(DANGER).fontSize(14)})
@@ -272,18 +301,25 @@ export struct Plan {
             SectionTitle({title:'待安排',small:true})
             Column() {
               ForEach(this.pending,(v:Unscheduled)=>{
-                MenuLine({title:this.vm.schedule.steps.find(x=>x.id===v.stepId)?.title ?? this.vm.item(v.itemId)?.title ?? '',detail:duration(v.remainingMinutes)+' · '+reasonText(v.reason),
+                MenuLine({title:this.vm.schedule.steps.find(x=>x.id===v.stepId)?.title ?? this.vm.item(v.itemId)?.title ?? '',detail:[v.remainingMinutes?duration(v.remainingMinutes):'',reasonText(v.reason),dependencyText(this.vm.schedule,v.stepId)].filter(Boolean).join(' · '),
                   icon:$r('app.media.ic_clock'),press:()=>this.vm.go('detail',v.itemId)})
               },(v:Unscheduled)=>v.itemId+'-'+v.stepId+'-'+v.remainingMinutes+'-'+v.reason)
             }.width('100%').backgroundColor(CARD).borderRadius(18)
           }
           SectionTitle({title:'安排结果',small:true})
-          if (!this.arranged.length) { Empty({title:'未来 '+this.period+' 天还没有安排'}) }
-          ForEach(this.arranged,(b:Block)=>{
-            MenuLine({title:title(this.vm.schedule,b),detail:dateTime(ms(b.startAt),this.vm.zone)+' – '+timeLabel(b,this.vm.zone).slice(-5),
-              icon:$r('app.media.ic_calendar'),press:()=>this.vm.locate(b,b.itemId)})
-              .backgroundColor(CARD).borderRadius(16)
-          },(b:Block)=>b.id+'-'+b.revision)
+          if (!this.days.length) { Empty({title:'未来 '+this.period+' 天还没有安排'}) }
+          ForEach(this.days,(day:PlanDay)=>{
+            Column({space:8}) {
+              Text(dayTitle(day.date)).fontColor(SUB).fontSize(15).fontWeight(FontWeight.Medium).width('100%')
+              Column() {
+                ForEach(day.blocks,(b:Block)=>{
+                  MenuLine({title:title(this.vm.schedule,b),detail:blockInfo(this.vm.schedule,b),
+                    icon:$r('app.media.ic_calendar'),press:()=>this.vm.locate(b,b.itemId)})
+                },(b:Block)=>b.id+'-'+b.revision+'-'+title(this.vm.schedule,b)+'-'+blockInfo(this.vm.schedule,b))
+              }.width('100%').backgroundColor(CARD).borderRadius(16)
+            }.width('100%')
+          },(day:PlanDay)=>this.dateKeyFor(day))
+          if(this.recent) {this.adjustment()}
         }.width('100%').padding({left:20,right:20,bottom:24})
       }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
       if (this.options.length || this.readyCount) {
@@ -300,10 +336,16 @@ export struct Changes {
   @Require @Param route:Route
 
   @Computed
-  get records():Change[] {return this.vm.changes.filter(c=>!this.route.id || c.id===this.route.id)}
-  old(c:Change,b:Block):string {
-    const prev=parseDelta(c.before).blocks.find(x=>x.id===b.id)
-    return prev?dateTime(ms(prev.startAt),this.vm.zone)+' → ':''
+  get records():ChangeCard[] {
+    return this.vm.changes.filter(c=>!this.route.id || c.id===this.route.id)
+      .map(c=>changeCard(c,this.vm.schedule,this.route.slot))
+      .filter(card=>!this.route.slot || card.lines.length>0)
+  }
+
+  revert(card:ChangeCard):void {
+    if(this.route.slot && card.multiple) {
+      this.vm.confirm('撤销整次变更？','此记录涉及其他日程，撤销将作用于本次操作的全部内容。','一起撤销',()=>this.vm.undo(card.change.id))
+    } else this.vm.undo(card.change.id)
   }
   build() {
     Column() {
@@ -311,23 +353,27 @@ export struct Changes {
       Scroll() {
         Column({space:12}) {
           if (!this.records.length) {Empty({title:'暂无变更记录'})}
-          ForEach(this.records,(c:Change)=>{
+          ForEach(this.records,(card:ChangeCard)=>{
             Column({space:10}) {
-              Text(parseDelta(c.after).description).fontSize(17).fontWeight(FontWeight.Bold).fontColor(TEXT)
-              Text(dateTime(c.at,this.vm.zone)+(c.undoneBy?'  ·  已撤销':'')).fontSize(13).fontColor(SUB)
-              ForEach(parseDelta(c.after).items,(i:Item)=>{
-                Text(i.title).fontSize(15).fontColor(INK).onClick(()=>this.vm.go('detail',i.id))
-              })
-              ForEach(parseDelta(c.after).blocks,(b:Block)=>{
-                Text(title(this.vm.schedule,b)+'  '+this.old(c,b)+(occupied(b)?dateTime(ms(b.startAt),this.vm.zone):'已移除'))
-                  .fontSize(14).fontColor(SUB).onClick(()=>this.vm.go('detail',b.itemId))
-              })
-              if (!c.undoneBy && !['UNDO','REOPEN','RESET','RESTORE','REMOVE_HISTORY','ACTUAL','EXPIRE','ACK_PROGRESS'].includes(c.type)) {
-                Button('撤销这次变更').fontSize(14).height(42).fontColor(INK).backgroundColor(TINT)
-                  .onClick(()=>this.vm.undo(c.id))
+              Text(card.description).fontSize(17).fontWeight(FontWeight.Bold).fontColor(TEXT)
+              Text(dateTime(card.change.at,this.vm.zone)+(card.change.undoneBy?'  ·  已撤销':'')).fontSize(13).fontColor(SUB)
+              ForEach(card.lines,(row:ChangeLine)=>{
+                if(row.itemId && this.vm.item(row.itemId) && !this.vm.data.deleted[row.itemId]) {
+                  Text(row.label).fontSize(15).fontColor(INK).width('100%').constraintSize({minHeight:48})
+                    .onClick(()=>this.vm.go('detail',row.itemId))
+                } else {
+                  Text(row.label).fontSize(14).fontColor(SUB).width('100%')
+                }
+              },(row:ChangeLine)=>row.key)
+              ForEach(card.notes,(note:string)=>{
+                Text(note).fontSize(14).fontColor(SUB).width('100%')
+              },(note:string)=>note)
+              if (card.canUndo) {
+                Button('撤销这次变更').fontSize(14).height(48).fontColor(INK).backgroundColor(TINT)
+                  .onClick(()=>this.revert(card))
               }
             }.alignItems(HorizontalAlign.Start).width('100%').padding(16).backgroundColor(CARD).borderRadius(18)
-          },(c:Change)=>c.id+'-'+c.undoneBy)
+          },(card:ChangeCard)=>card.change.id+'-'+(card.change.undoneBy ?? ''))
         }.padding({left:20,right:20,bottom:28}).width('100%')
       }.layoutWeight(1).width('100%').align(Alignment.Top)
     }.width('100%').height('100%').backgroundColor(BG)

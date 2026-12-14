@@ -1,9 +1,19 @@
 import { Want } from '@kit.AbilityKit'
+import { uniformTypeDescriptor } from '@kit.ArkData'
+import { validImageUri } from '../domain/Share'
 import { systemShare } from '@kit.ShareKit'
 import { Model, Route, uuid } from './Model'
 import { ImportFlow } from './ImportFlow'
 import { shouldWelcome } from '../domain/Setup'
 import { Reminder } from '../domain/State'
+
+function imageType(utd:string):boolean {
+  if(!utd)return false
+  if(utd.startsWith('image/'))return true
+  try {
+    return uniformTypeDescriptor.getTypeDescriptor(utd).belongsTo(uniformTypeDescriptor.UniformDataType.IMAGE)
+  } catch (_) { return false }
+}
 
 class LaunchBridge {
   private pending:Want[]=[]
@@ -73,22 +83,27 @@ class LaunchBridge {
   private async share(vm:Model,flow:ImportFlow,want:Want):Promise<void> {
     const text:string[]=[]
     const images:string[]=[]
+    let hasTypedUri=false
     try {
       const records=(await systemShare.getSharedData(want)).getRecords()
       for(const r of records) {
         if (r.content) text.push(r.content)
-        if (r.uri) images.push(r.uri)
+        if(r.uri) {
+          if(r.utd)hasTypedUri=true
+          if(imageType(r.utd || want.type || '') && !images.includes(r.uri))images.push(r.uri)
+        }
       }
     } catch (_) {}
     if (!text.length || !images.length) {
       const value=want.parameters?.['ability.params.text'] ?? want.parameters?.['ohos.extra.param.key.content']
       if (!text.length && typeof value==='string' && value.trim()) text.push(value)
-      const stream=images.length?undefined:want.parameters?.['ability.params.stream']
+      const allowImage=!hasTypedUri && imageType(want.type ?? '')
+      const stream=images.length || !allowImage?undefined:want.parameters?.['ability.params.stream']
       if (typeof stream==='string')images.push(stream)
       else if (Array.isArray(stream)) for (const uri of stream as string[]) {
         if (typeof uri==='string') images.push(uri)
       }
-      if (!images.length && want.uri && want.type?.startsWith('image/')) images.push(want.uri)
+      if (!images.length && want.uri && allowImage) images.push(want.uri)
     }
     if (images.length>5 || text.join('').length>18000) throw Error('每次最多 5 张图片、18000 个文字，请分批分享')
     if (!text.length && !images.length) throw Error('分享中没有可用的文字或图片')
@@ -97,7 +112,7 @@ class LaunchBridge {
     const paths:string[]=[]
     try {
       for(const uri of images) {
-        if (!/^file:\/\/[\w.]+\//.test(uri) || /\.\.|%2e|%2f|%5c/i.test(uri)) throw Error('请从相册或文件管理器重新分享图片')
+        if (!validImageUri(uri)) throw Error('请从相册或文件管理器重新分享图片')
         paths.push(await vm.client.saveImage(uri,uuid()))
       }
     } catch (e) {

@@ -162,6 +162,10 @@ export struct Timetable {
   onLocation():void {
     const cell=this.cells.find(c=>c.block.id===this.vm.focusId)
     if (cell) this.center(cell.start)
+    else {
+      const group=this.points.find(g=>g.points.some(p=>'point:'+p.itemId===this.vm.focusId))
+      if(group)this.center(group.minute)
+    }
   }
 
   center(minute:number):void {
@@ -386,9 +390,9 @@ export struct Timetable {
         Text(hm(group.minute)+' 开始 · 结束待定').fontSize(11).fontColor(SUB)
       }
     }.width(this.col-3).height(24).padding({left:this.vm.single?7:2,right:this.vm.single?7:2}).backgroundColor(CARD)
-      .border({width:1,color:INK}).borderRadius(8)
+      .border({width:group.points.some(p=>'point:'+p.itemId===this.vm.focusId)?2:1,color:INK}).borderRadius(8)
       .position({x:44+group.dayIndex*this.col,y:Math.max(0,Math.min(1440*SCALE-24,group.minute*SCALE-12))})
-      .translate({x:this.pageX}).zIndex(4).responseRegion({x:0,y:-6,width:'100%',height:36})
+      .translate({x:this.pageX}).zIndex(4).responseRegion({x:0,y:-12,width:'100%',height:48})
       .accessibilityGroup(true).accessibilityText(hm(group.minute)+' 开始，'+group.points.map((p:StartPoint)=>p.title).join('、'))
       .onClick(()=>{
         if(this.moved || this.paging || this.dragging || this.panAccepted)return

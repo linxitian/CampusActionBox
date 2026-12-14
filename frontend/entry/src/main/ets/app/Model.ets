@@ -18,9 +18,9 @@ import { Action, Change, DraftRecord, State, emptyState } from '../domain/State'
 import { Item, Block, Snapshot } from '../domain/Contracts'
 import { repairAfterCommand } from '../domain/Planner'
 import { activeEvent, finish, reopen, cancel } from '../domain/Lifecycle'
-import { configureZone, dateKey, ms, inDay, at, calendar } from '../domain/Time'
+import { followToday, configureZone, dateKey, ms, inDay, at, calendar } from '../domain/Time'
 import { inbox, hasUnreadAlert } from '../domain/Inbox'
-import { parts, totals, Totals, DayView, dayView, tasks } from '../domain/Views'
+import { parts, totals, Totals, DayView, dayView, taskList } from '../domain/Views'
 
 export class Route {
   id: string = ''
@@ -72,6 +72,7 @@ export class Model {
   @Trace showSearch:boolean=false
   @Trace search: string = ''
   @Trace filter: number = 0
+  @Trace courseFilter:string=''
   @Trace lastTab: number = -1
   @Trace returnRoute: Route = new Route()
   @Trace noticeKey: string = ''
@@ -85,6 +86,8 @@ export class Model {
   toastTimer: number = -1
   @Trace replacing:boolean=false
   private notificationJob?:Promise<void>
+  private maintenance?:Promise<void>
+  private resuming:boolean=false
   @Trace leaving:Leaving[]=[]
   private exitTimers:Set<number>=new Set<number>()
   private committing: Set<string> = new Set<string>()
@@ -118,7 +121,7 @@ export class Model {
       this.repo = new Repository(new ArkDriver(db), (state: State) => {
         if (!this.ready || this.data.schedule.revision!==state.schedule.revision) refreshCards(state).catch(()=>{})
         if (this.ready && this.motion(1) && this.committing.size && this.data.completions.length<state.completions.length) {
-          const oldRows=this.tab===1?tasks(this.schedule,this.now,this.filter,this.search):[]
+          const oldRows=this.tab===1?taskList(this.data,this.now,this.filter,this.search,this.courseFilter):[]
           const out=departures(this.data,state,this.committing,this.day.day,this.tab===0?this.day.blocks:[],oldRows)
           if (out.length) {
             this.leaving=this.leaving.concat(out)
@@ -154,7 +157,7 @@ export class Model {
           if (!this.undoId && this.data.options.notifyChanges) this.notify('已更新执行时间',id,id)
         })
       this.ready = true
-      this.maintain(true)
+      this.resume()
       this.timer=setInterval(() => { this.tick() },15000)
     } catch (e) {
       this.error = '暂时无法打开本地数据。原数据仍保留。' + (e as Error).message
@@ -212,6 +215,7 @@ export class Model {
       this.single=this.data.options.view==='day'
       this.search=''
       this.filter=0
+      this.courseFilter=''
       this.showSearch=false
       this.showQuick=false
       this.quickSlot=''
@@ -243,37 +247,67 @@ export class Model {
   }
 
   maintain(resume:boolean=false):void {
-    if (!this.worker || !this.ready || this.replacing) return
+    if(!this.worker || !this.ready || this.replacing || this.resuming)return
     this.planning=true
-    this.worker.drain(resume).catch(()=>{this.notificationNote='部分更新将在恢复前台时重试'})
+    this.maintenance=this.worker.drain(resume).catch(()=>{this.notificationNote='部分更新将在恢复前台时重试'})
       .finally(()=>{this.planning=false})
   }
 
+  private advance(now:number,previous:string=this.today):void {
+    this.now=now
+    const current=this.today
+    if(current!==previous) {
+      this.selected=followToday(this.selected,previous,current)
+      this.focusDay=followToday(this.focusDay,previous,current)
+    }
+  }
+
   resume():void {
-    if(!this.ready || this.replacing)return
-    this.now=Date.now()
+    if(!this.ready || this.replacing || this.resuming)return
+    this.resuming=true
+    this.resumeOnce().catch((e:Error)=>this.failure(e)).finally(()=>{
+      this.resuming=false
+      this.maintain(true)
+    })
+  }
+
+  private async resumeOnce():Promise<void> {
+    const previous=this.today
     const zone=systemDateTime.getTimezoneSync()
     configureZone(zone)
-    if(zone && zone!==this.zone) {
-      const a=action(this.data,'TIMEZONE','已按系统时区核对日程','','PREFERENCE_CHANGED')
-      a.actor='SYSTEM'
-      this.commit(a,(s:State)=>{s.schedule.preferences.timezone=zone},false)
+    const repo=this.repo
+    if(repo && zone && zone!==this.zone) {
+      // Let any previous replan finish before advancing the revision for a zone change.
+      await this.maintenance
+      if(!this.ready || this.replacing || this.repo!==repo)return
+      for(let attempt=0;attempt<2 && repo.state.schedule.preferences.timezone!==zone;attempt++) {
+        const a=action(repo.state,'TIMEZONE','已按系统时区核对日程','','PREFERENCE_CHANGED')
+        a.actor='SYSTEM'
+        try {
+          await repo.command(a,(s:State)=>{s.schedule.preferences.timezone=zone})
+          await this.refresh()
+          break
+        }catch(e){
+          if(attempt || a.base===repo.state.schedule.revision)throw e as Error
+        }
+      }
     }
-    this.maintain(true)
+    this.advance(Date.now(),previous)
+    if(previous!==this.today)refreshCards(this.data).catch(()=>{})
   }
 
   tick(): void {
+    if(this.resuming || this.replacing || !this.ready)return
     const now=Date.now()
     if (Math.floor(now/60000)!==Math.floor(this.now/60000)) {
-      const today=this.today
-      this.now=now
+      this.advance(now)
       this.maintain()
       refreshCards(this.data).catch(()=>{})
-      if (this.today!==today && this.focusDay===today) this.focusDay=this.today
     }
   }
 
   close(): void {
+    this.ready=false
     this.worker?.stop()
     for(const t of this.exitTimers)clearTimeout(t)
     this.exitTimers.clear()
@@ -309,6 +343,16 @@ export class Model {
       this.ui?.animateTo({duration:this.motion(180),curve:Curve.EaseOut},()=>{this.tab=i})
     }
   }
+  locateStart(i:Item):void {
+    const h=i.pendingTime
+    if(!h?.localDate || h.startMinute===null || h.endMinute!==null)return
+    this.lastTab=-1
+    this.focusDay=h.localDate
+    this.focusId='point:'+i.id
+    this.focusTick++
+    this.path.clear(false)
+    this.tab=2
+  }
   locate(b:Block,itemId:string=''):void {
     this.lastTab=itemId ? this.tab : -1
     this.returnRoute=new Route(itemId,b.id)
@@ -335,7 +379,7 @@ export class Model {
     try {
       const changed=await repo.command(a,mutate)
       if (changed) {
-        this.now=Date.now()
+        this.advance(Date.now())
         if (feedback) this.notify(a.description,a.id)
         await this.refresh()
         this.maintain()

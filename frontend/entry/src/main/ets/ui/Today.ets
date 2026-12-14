@@ -16,6 +16,7 @@ export struct Today {
   @Computed
   get untimed():Item[] {return pendingItems(this.vm.schedule,this.vm.data.options.hiddenPending)}
   @Local scrollY:number=0
+  private scroll:Scroller=new Scroller()
   @Local pressed:boolean=false
 
   @Computed
@@ -36,10 +37,10 @@ export struct Today {
           }})
       }}) {
         IconButton({icon:$r('app.media.ic_search'),label:'查找任务',press:()=>{
-          this.vm.search='';this.vm.showSearch=true;this.vm.filter=0;this.vm.select(1)
+          this.vm.search='';this.vm.courseFilter='';this.vm.showSearch=true;this.vm.filter=0;this.vm.select(1)
         }})
         Stack({alignContent:Alignment.TopEnd}) {
-          IconButton({icon:$r('app.media.ic_bell'),label:'提醒中心',press:()=>this.vm.go('reminders')})
+          IconButton({icon:$r('app.media.ic_bell'),label:this.vm.unreadAlert?'提醒中心，有未读提醒':'提醒中心',press:()=>this.vm.go('reminders')})
           if (this.vm.unreadAlert) {
             Circle({width:8,height:8}).fill(DANGER).margin({top:9,right:9}).hitTestBehavior(HitTestMode.None)
           }
@@ -97,7 +98,7 @@ export struct Today {
     Row({space:6}) {
       Glyph({icon:row.start?$r('app.media.ic_plus'):$r('app.media.ic_layers'),px:14,tint:INK})
       Text(row.text).fontSize(13).fontColor(INK)
-    }.width('100%').padding({left:64}).height(row.start?48:34).onClick(()=>{
+    }.width('100%').padding({left:64}).constraintSize({minHeight:48}).onClick(()=>{
       if (row.start && row.end) {
         this.vm.quickStart=row.start
         this.vm.quickEnd=row.end
@@ -109,35 +110,6 @@ export struct Today {
         this.vm.select(2)
       }
     }).accessibilityGroup(true)
-  }
-
-  @Builder
-  line(b:Block) {
-    Row({space:4}) {
-      Text(hm(minuteOf(ms(b.startAt),this.vm.zone))).fontSize(13).fontColor(SUB).width(40)
-      Stack() {
-        Column().width(1.2).height(76).backgroundColor(b.id===this.vm.day.upcoming?.id?FILL:$r('app.color.divider'))
-        Circle({width:9,height:9}).fill(CARD).stroke(b.id===this.vm.day.upcoming?.id?BLUE:$r('app.color.secondary'))
-          .strokeWidth(1.8)
-      }.width(13).margin({right:4})
-      Row({space:8}) {
-        Glyph({icon:b.source==='COURSE'?$r('app.media.ic_cap'):b.mobility==='IMMUTABLE'?$r('app.media.ic_group'):$r('app.media.ic_note'),
-          tint:b.id===this.vm.day.upcoming?.id?BLUE:SUB,px:19})
-        Column({space:5}) {
-          Text(title(this.vm.schedule,b)).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
-          Text([timeLabel(b,this.vm.zone),locationOf(this.vm.schedule,b)].filter((v:string)=>v.length>0).join(' · '))
-            .fontSize(12).fontColor(SUB).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (b.source!=='COURSE' && this.vm.item(b.itemId)) {
-          CircleAction({vm:this.vm,item:this.vm.item(b.itemId)!,stepId:b.stepId ?? ''})
-        } else {
-          IconButton({icon:$r('app.media.ic_calendar'),tint:INK,px:19,label:'在课表定位',press:()=>this.vm.locate(b)})
-        }
-      }.layoutWeight(1).constraintSize({minHeight:64}).padding({left:12,top:6,bottom:6})
-      .borderRadius(16).backgroundColor(b.id===this.vm.day.upcoming?.id?$r('app.color.ice'):CARD)
-      .onClick(()=>this.vm.go('detail',b.itemId,b.id))
-    }.width('100%').transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({y:-9}))
-      .animation({duration:this.vm.motion(260),curve:Curve.EaseOut}))
   }
 
   @Builder
@@ -160,7 +132,7 @@ export struct Today {
   build() {
     Column() {
       this.header()
-      Scroll() {
+      Scroll(this.scroll) {
         Column() {
           ForEach([this.vm.day.upcoming?.id ?? 'empty'],(id:string)=>{
             this.hero(this.vm.day.upcoming)
@@ -191,7 +163,7 @@ export struct Today {
           ForEach(this.timeline,(b:Block)=>{
             ForEach(this.vm.day.notes.filter(n=>n.slot===b.id),(n:TimelineNote)=>{this.note(n)},
               (n:TimelineNote)=>n.slot+'-'+n.start+'-'+n.text)
-            this.line(b)
+            TimelineRow({vm:this.vm,slot:b})
           },(b:Block)=>b.id+'-'+b.revision+'-'+title(this.vm.schedule,b)+'-'+locationOf(this.vm.schedule,b))
           if (this.vm.day.need.length) {
             SectionTitle({title:'需要关注',trailing:'查看任务',press:()=>this.vm.select(1)}).margin({top:24,bottom:12})
@@ -209,8 +181,46 @@ export struct Today {
           }
         }.alignItems(HorizontalAlign.Start).width('100%').padding({left:20,right:20,bottom:20})
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
-      .onDidScroll((x:number,y:number)=>{this.scrollY=Math.max(0,Math.min(75,this.scrollY+y))})
+      .onDidScroll(()=>{this.scrollY=Math.max(0,Math.min(75,this.scroll.currentOffset().yOffset))})
       Column() {this.importButton()}.padding({left:20,right:20,top:6,bottom:12})
     }.width('100%').height('100%').backgroundColor(BG)
+  }
+}
+
+@ComponentV2
+struct TimelineRow {
+  @Require @Param vm:Model
+  @Require @Param slot:Block
+  @Local lineHeight:number=76
+  build() {
+    Row({space:4}) {
+      Text(hm(minuteOf(ms(this.slot.startAt),this.vm.zone))).fontSize(13).fontColor(SUB).width(40)
+      Stack() {
+        Column().width(1.2).height(this.lineHeight).backgroundColor(this.slot.id===this.vm.day.upcoming?.id?FILL:$r('app.color.divider'))
+        Circle({width:9,height:9}).fill(CARD).stroke(this.slot.id===this.vm.day.upcoming?.id?BLUE:$r('app.color.secondary'))
+          .strokeWidth(1.8)
+      }.width(13).margin({right:4})
+      Row({space:8}) {
+        Glyph({icon:this.slot.source==='COURSE'?$r('app.media.ic_cap'):this.slot.mobility==='IMMUTABLE'?$r('app.media.ic_group'):$r('app.media.ic_note'),
+          tint:this.slot.id===this.vm.day.upcoming?.id?BLUE:SUB,px:19})
+        Column({space:5}) {
+          Text(title(this.vm.schedule,this.slot)).fontSize(16).fontColor(TEXT).fontWeight(FontWeight.Bold).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
+          Text([timeLabel(this.slot,this.vm.zone),locationOf(this.vm.schedule,this.slot)].filter((v:string)=>v.length>0).join(' · '))
+            .fontSize(12).fontColor(SUB).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.slot.source!=='COURSE' && this.vm.item(this.slot.itemId)) {
+          CircleAction({vm:this.vm,item:this.vm.item(this.slot.itemId)!,stepId:this.slot.stepId ?? '',done:this.slot.status==='COMPLETED'})
+        } else {
+          IconButton({icon:$r('app.media.ic_calendar'),tint:INK,px:19,label:'在课表定位',press:()=>this.vm.locate(this.slot)})
+        }
+      }.layoutWeight(1).constraintSize({minHeight:64}).padding({left:12,top:6,bottom:6})
+      .onAreaChange((_:Area,rect:Area)=>{
+        const height=Number(rect.height)+12
+        if(height>12 && Math.abs(height-this.lineHeight)>0.5)this.lineHeight=height
+      })
+      .borderRadius(16).backgroundColor(this.slot.id===this.vm.day.upcoming?.id?$r('app.color.ice'):CARD)
+      .onClick(()=>this.vm.go('detail',this.slot.itemId,this.slot.id))
+    }.width('100%').transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({y:-9}))
+      .animation({duration:this.vm.motion(260),curve:Curve.EaseOut}))
   }
 }

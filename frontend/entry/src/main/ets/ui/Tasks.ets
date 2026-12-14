@@ -2,7 +2,7 @@ import { includeDeparting } from '../domain/Transitions'
 import { Model } from '../app/Model'
 import { Item, Step } from '../domain/Contracts'
 import { live, ms } from '../domain/Time'
-import { tasks, TaskRow, parts, progress, duration, dateTime } from '../domain/Views'
+import { tasks, taskList, taskSection, TaskRow, parts, progress, duration, dateTime } from '../domain/Views'
 import {
   FILL, RootHeading, GUTTER, BG, CARD, TEXT, SUB, LINE, BLUE, DANGER, Glyph, IconButton, CircleAction,
   Empty
@@ -12,20 +12,17 @@ import {
 export struct Tasks {
   @Require @Param vm: Model
   @Local expanded: string=''
-  @Local course:string=''
   @Computed
   get courses():Item[] {
     return this.vm.schedule.items.filter(i=>i.kind==='COURSE' && live(i.status) && !this.vm.data.deleted[i.id])
   }
   @Computed
   get selectedCourse():Item|undefined {
-    return this.courses.find(c=>c.id===this.course)
+    return this.courses.find(c=>c.id===this.vm.courseFilter)
   }
   @Computed
   get rows():TaskRow[] {
-    const cid=this.selectedCourse?.id ?? ''
-    const rows=tasks(this.vm.schedule,this.vm.now,this.vm.filter,this.vm.search,cid).filter(r=>
-      !this.vm.data.deleted[r.item.id] || (this.vm.filter===2 && this.vm.data.completions.some(e=>e.itemId===r.item.id && !e.revokedAt && !e.stepId)))
+    const rows=taskList(this.vm.data,this.vm.now,this.vm.filter,this.vm.search,this.vm.courseFilter)
     if (this.vm.filter===2 || this.vm.filter===4) return rows
     return includeDeparting(rows,this.vm.leaving.flatMap(v=>v.tasks),(r:TaskRow)=>r.item.id)
   }
@@ -38,10 +35,10 @@ export struct Tasks {
   }
 
   courseMenu():MenuElement[] {
-    const menu:MenuElement[]=[{value:'全部课程',action:()=>{this.course=''}}]
+    const menu:MenuElement[]=[{value:'全部课程',action:()=>{this.vm.courseFilter=''}}]
     for (const c of this.courses) {
       const id=c.id
-      menu.push({value:c.title,action:()=>{this.course=id}})
+      menu.push({value:c.title,action:()=>{this.vm.courseFilter=id}})
     }
     return menu
   }
@@ -106,8 +103,10 @@ export struct Tasks {
   @Builder
   swipe(row:RepeatItem<TaskRow>) {
     Row({space:6}) {
-      Button('取消').height(54).fontSize(15).padding(12).fontColor('#1D1D1F').backgroundColor($r('app.color.warning'))
+      if(this.vm.filter!==2 && this.vm.filter!==4 && live(row.item.item.status)) {
+        Button('取消').height(54).fontSize(15).padding(12).fontColor('#1D1D1F').backgroundColor($r('app.color.warning'))
         .onClick(()=>this.vm.remove(row.item.item.id,false))
+      }
       Button('删除').height(54).fontSize(15).padding(12).fontColor(DANGER).backgroundColor($r('app.color.rose'))
         .onClick(()=>this.vm.remove(row.item.item.id,true))
     }.margin({left:6})
@@ -146,6 +145,14 @@ export struct Tasks {
               .fontSize(12).fontColor(SUB)
           }
         }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(()=>this.vm.go('detail',row.item.item.id))
+        if(row.item.next) {
+          IconButton({icon:$r('app.media.ic_calendar'),label:'在课表查看'+row.item.item.title,px:18,
+            press:()=>{if(row.item.next)this.vm.locate(row.item.next)}})
+        } else if(live(row.item.item.status) && row.item.item.pendingTime?.localDate &&
+          row.item.item.pendingTime?.startMinute!==null && row.item.item.pendingTime?.endMinute===null) {
+          IconButton({icon:$r('app.media.ic_calendar'),label:'查看开始时间',px:18,
+            press:()=>this.vm.locateStart(row.item.item)})
+        }
       }.width('100%').padding({top:15,bottom:parts(this.vm.schedule,row.item.item.id).length?0:15,right:16,left:3})
       if (parts(this.vm.schedule,row.item.item.id).length) {
         Row({space:10}) {
@@ -181,7 +188,13 @@ export struct Tasks {
       List({space:10}) {
         Repeat<TaskRow>(this.rows).each((row:RepeatItem<TaskRow>)=>{
           ListItem() {
-            this.itemCard(row)
+            Column({space:10}) {
+              if(this.vm.filter===0 && taskSection(this.rows,row.index)) {
+                Text(taskSection(this.rows,row.index)).fontSize(19).fontWeight(FontWeight.Bold).fontColor(TEXT)
+                  .width('100%').padding({top:6})
+              }
+              this.itemCard(row)
+            }.width('100%')
           }.swipeAction({end:()=>{this.swipe(row)}})
             .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({y:-10}))
               .animation({duration:this.vm.motion(270),curve:Curve.EaseOut}))

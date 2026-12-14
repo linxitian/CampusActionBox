@@ -225,7 +225,8 @@ export class ImportFlow {
   }
   async wider(d:Draft,solution:Solution):Promise<void> {
     const selected=await improve(solution,(r:PlanRequest)=>this.vm.client.plan(r),devicePlan,
-      uuid,()=>this.vm.schedule.revision===d.baseRevision)
+      uuid,()=>this.vm.schedule.revision===d.baseRevision,
+      d.planItemId?solution.request.snapshot.items.filter(i=>i.id!==d.planItemId).map(i=>i.id):[])
     d.plan=selected.result
     d.planDeferred=false
   }
@@ -411,21 +412,22 @@ export class ImportFlow {
     }
   }
 
-  async whole(include:string[]=[],instruction:string=''):Promise<void> {
+  async whole(include:string[]=[],instruction:string='',focus:string=''):Promise<void> {
     if (this.busy) return
     await this.save()
     this.load()
     this.record.manualPlan=true
     this.busy='核对可用时间'
     try {
-      const items=workItems(this.vm.data).filter(i=>!i.pendingTime || include.includes(i.id))
-      const d=workingDraft(this.vm.data,items,uuid(),true,include)
+      const items=workItems(this.vm.data).filter(i=>(!focus || i.id===focus) && (!i.pendingTime || include.includes(i.id)))
+      requireRule(items.length>0,'请先选择需要规划的任务')
+      const d=workingDraft(this.vm.data,items,uuid(),true,include,focus)
       this.busy='正在拆解任务和估时'
       const n=await this.breakdown(d)
       for(const i of draftItems(d))if(!i.estimatedMinutes)participate(i,this.vm.schedule.preferences.preferredSessionMinutes)
       this.busy='正在规划各步时间'
       await this.propose(d)
-      d.conversation=(d.conversation ?? []).concat([{user:'结合我的日程规划未来的时间',
+      d.conversation=(d.conversation ?? []).concat([{user:focus?'只规划「'+items[0].title+'」':'结合我的日程规划未来的时间',
         assistant:(n?'已拆出 '+n+' 个步骤。':'')+planSummary(d.plan)+' 已确定的安排、课程和锁定时段保持不变。'}]).slice(-12)
       await this.accept(d,false)
       this.vm.go('preview')
@@ -517,7 +519,7 @@ export class ImportFlow {
       await this.review(d,true)
       this.changed=d.baseRevision!==req.revision
       if (generation!==this.generation) return
-      this.highlights=changedTargets(old,d)
+      this.highlights=changedTargets(old,d,this.vm.schedule.blocks)
       await this.accept(d,true)
       this.instruction=''
     } catch (e) {this.error=(e as Error).message || '未能调整，原预览仍保留'}

@@ -29,19 +29,40 @@ export function targetId(o:DraftOperation):string {
   if ('itemId' in o.value) return o.value.itemId
   return o.value.id
 }
+// The same result can cross JSON encoders with different field order or ISO offsets.
+function stable(value:unknown):string {
+  if(Array.isArray(value))return '['+value.map((v:unknown)=>stable(v)).join(',')+']'
+  if(value && typeof value==='object') {
+    const record=value as Record<string,unknown>
+    return '{'+Object.keys(record).filter(k=>record[k]!==undefined).sort().map(k=>{
+      const v=record[k]
+      const time=k.endsWith('At') && typeof v==='string'?ms(v):NaN
+      return JSON.stringify(k)+':'+stable(Number.isFinite(time)?time:v)
+    }).join(',')+'}'
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
 // Compare each item's own content and ordered steps. Removing a preceding
 // card must not highlight every following card.
-export function cardContent(d:Draft,id:string):string {
+export function cardContent(d:Draft,id:string,existing:Block[]=[]):string {
   const steps=draftSteps(d,id)
   const ids=new Set(steps.map(x=>x.id))
   const item=draftItems(d).find(i=>i.id===id)
-  return JSON.stringify([item,steps,draftRules(d,id),draftBlocks(d,id),
+  const slots:string[]=[]
+  for(const o of d.plan?.operations ?? []) {
+    const b='block' in o?o.block:existing.find(v=>v.id===o.blockId)
+    if(!b || b.itemId!==id)continue
+    const time='block' in o?o.block:'startAt' in o?o:undefined
+    slots.push(stable([b.stepId,time?ms(time.startAt):null,time?ms(time.endAt):null]))
+  }
+  return stable([item,steps,draftRules(d,id),draftBlocks(d,id),slots.sort(),
     d.dependencies.filter(e=>ids.has(e.successorId)),d.ambiguities.filter(q=>q.targetId===id),
     item?.kind==='COURSE'?d.calendar:null])
 }
 
-export function changedTargets(before:Draft,after:Draft):string[] {
-  return draftItems(after).filter(i=>cardContent(before,i.id)!==cardContent(after,i.id)).map(i=>i.id)
+export function changedTargets(before:Draft,after:Draft,existing:Block[]=[]):string[] {
+  return draftItems(after).filter(i=>cardContent(before,i.id,existing)!==cardContent(after,i.id,existing)).map(i=>i.id)
 }
 
 export function drop(d:Draft,id:string,savedSteps:Step[]=[]):void {
@@ -182,7 +203,9 @@ export function previewRequest(state:State,draft:Draft,now:number,requestId:stri
   const proposal=overlay(state,draft,now)
   const s=snapshot(proposal,now,draft.plan?.horizonDays ?? 7)
   if (draft.temporaryPreferences) s.preferences=copy(draft.temporaryPreferences)
-  return {requestId,baseRevision:s.revision,reason:draft.wholePlan || !draft.operations.length?'MANUAL':'INITIAL',snapshot:s,affectedItemIds:[]}
+  if(draft.planItemId)requireRule(draft.wholePlan && draftItems(draft).some(i=>i.id===draft.planItemId),'请重新选择需要规划的任务')
+  return {requestId,baseRevision:s.revision,reason:draft.wholePlan || !draft.operations.length?'MANUAL':'INITIAL',
+    snapshot:s,affectedItemIds:draft.planItemId?[draft.planItemId]:[]}
 }
 
 export function isManual(record:DraftRecord):boolean {
