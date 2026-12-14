@@ -1,5 +1,45 @@
 # 校园行动箱 · 本机验收记录
 
+## 2026-12-15 · 审核复测与修正
+
+本轮从 `b41ec37` 开始，功能代码截至 `8aec244`。复用 DevEco Studio、API 26、原 Mate 90 Pro 模拟器和项目虚拟环境。以下截图来自独立包中的合成事项，取自修正和复测的不同阶段。未在已有三个应用中录入测试资料。模拟器捕获的截图按比例缩至 1100 像素高，未修改画面内容。
+
+### 排程与数据
+
+| 路径 | 核对结果 | 运行记录 |
+|---|---|---|
+| 正在执行的步骤 | 30 分钟的第一步从 0、1、12 到 29.5 分钟分别重排，覆盖量保持不变，日预算只扣未来部分。硬截止、重叠偏好取最大值和锁定后继的可行与无解情形均通过 | [服务端](../backend/tests/test_scheduler_edges.py) · [本机](../tests/native/planning-edges.test.mjs) |
+| 提醒和断网 | 0、3、30、50 个可用名额下只登记最近一批。更早的提醒能补位，保留两天历史。连续离线 9 次、数据库重启、恢复网络后无改善不改动，有改善才应用 | [提醒](../tests/native/reminder-window.test.mjs) · [离线与恢复](../tests/native/maintenance.test.mjs) |
+| 导入语义和操作 | 多句日期、跨年及跨午夜、单双周、批内变更、依赖环、保留进度、周期编辑和撤销校验通过。补齐同学期节次时保留无归属的其他课程 | [AI](../backend/tests/test_audit_ai.py) · [课程补全](../backend/tests/test_partial.py) · [编辑](../tests/native/edit-consistency.test.mjs) |
+| 单项规划和历史 | 从任务发起只修改该项。已撤销的运行从最近规划中排除。仅改结束时间时显示完整区间，提交、撤销和重新启动后结果一致 | [计划与回读](../tests/native/plan-views.test.mjs) · [草稿](../tests/native/saved-drafts.test.mjs) |
+
+### 模拟器观察
+
+| 路径 | 实际观察 | 证据 |
+|---|---|---|
+| 作息对话 | 输入“今晚七点到九点休息”，键盘收起。只建议当地 12 月 14 日 19:00–21:00 留空。采用后系统返回和顶部返回都提示未保存，保存重开仍可见 | [建议](evidence/review-20261215/prefNew.jpg) · [离开提醒](evidence/review-20261215/prefBack.jpg) · [重新打开](evidence/review-20261215/prefSaved.jpg) |
+| 步骤与详情 | 3 小时报告得到 3 步和 3 个时段。滚动到中段勾选第一步，进度变为 33%，剩下两个时段，标题未跳回顶部 | [拆解](evidence/review-20261215/planIn.jpg) · [勾选前](evidence/review-20261215/partway.jpg) · [勾选后](evidence/review-20261215/completedStep.jpg) |
+| 单项重排 | 剩余 1 小时 52 分，显示 1 项参与。输入“明天上午八点到十二点休息”，两步移至 13:30 和 14:36。撤销后同页恢复 10:20 和 13:30 | [单项范围](evidence/review-20261215/planDetail.jpg) · [调整前后](evidence/review-20261215/beforeUndo2.jpg) · [原地撤销](evidence/review-20261215/rolled2.jpg) |
+| 暂存与信息待定 | 空问候零事项，可按原文导入。单项草稿用任务名区分，保留完成步骤、对话与未移动时段。仅开始和时间未定可以同时保存。任务页分组并可定位课表 | [草稿栏目](evidence/review-20261215/correctDrafts.jpg) · [问候](evidence/review-20261215/correctGreeting.jpg) · [保留时段](evidence/review-20261215/retainedManual.jpg) · [信息不全](evidence/review-20261215/pendingReview.jpg) · [任务分组](evidence/review-20261215/tasks1.jpg) |
+| 学期补全 | 原有 16 周学期只配置了一节，保留原期初日期。恢复先前失败的输入，通过 AI 填入第 1–8 节，确认 3 门课后同步到课表和提醒。已使用节次的修改仍受保护 | [补前](evidence/review-20261215/termRecovered.jpg) · [补后](evidence/review-20261215/reboundNew.jpg) · [编辑入口](evidence/review-20261215/editTermReview.jpg) · [课表](evidence/review-20261215/termGridClean.jpg) · [轴避让](evidence/review-20261215/termAxisClean.jpg) · [教室与提醒](evidence/review-20261215/inboxReview.jpg) |
+| 快捷安排 | 键盘弹出时顶部保存可用。选择器将开始时间改动 1 分钟，表单用时从 20 分钟变成 21 分钟 | [键盘](evidence/review-20261215/quickKeys.jpg) · [新增成功](evidence/review-20261215/quickSaved.jpg) · [日期时间](evidence/review-20261215/nativeCombined.jpg) · [更新后](evidence/review-20261215/changedClock.jpg) |
+| 拖动与撤销 | 研讨会下边缘从 12:00 调至 11:35，色块和再次打开的表单均同步，撤销恢复。上边缘越界拖动最终保留 20 分钟。在短块上方的空白补充热区仍能打开该项 | [原长度](evidence/review-20261215/newAdjustStart.jpg) · [缩短](evidence/review-20261215/resizeLive.jpg) · [再次打开](evidence/review-20261215/resizeRead.jpg) · [完整差异](evidence/review-20261215/dragRecord.jpg) · [撤销](evidence/review-20261215/dragUndoGrid.jpg) · [短块](evidence/review-20261215/weekFinalPreview.jpg) · [点击](evidence/review-20261215/tapExpanded.jpg) |
+| 深色与缩放 | 仅在隔离调试包设置 1.75 倍应用字号。统计、课表、趋势和筛选可读，已完成行左滑不出现取消。2 项完成时峰值数字完整 | [今日](evidence/review-20261215/bigToday.jpg) · [周课表](evidence/review-20261215/bigTime.jpg) · [筛选](evidence/review-20261215/bigHistory.jpg) · [左滑](evidence/review-20261215/swipeDone.jpg) · [峰值](evidence/review-20261215/peak2.jpg) |
+
+### 复核方式和边界
+
+- `tools/dev.sh verify` 退出 0。后端 94 项与端侧 94 项通过，包含 Hypothesis、双端交叉校验、Node SQLite、两组主题各 10 对配色检查。契约、SQL 对照和 SDK TypeScript 严格检查通过。测试客户端仍提示 Starlette 与 httpx 的兼容性变化。
+- `backend/.venv/bin/python -B tests/live_ai.py text image preference relative history dialogue partial replan` 在原端口 18733 退出 0。9 组真实模型断言通过。混合文字得到 3 项、8 步、6 条依赖和 OPTIMAL 方案。图文课表、临时偏好、问候、历史通知、连续拆分与合并、补充会议时长以及 ASSISTED 重排通过。每次模型结果可能不同，单轮不能代表准确率。
+- `backend/.venv/bin/python -B tests/deployment_smoke.py` 退出 0。独立目录内运行真实回环服务。检查 YAML 服务资源配置、SDK 字号配置和归档完整性。未启动 Docker、Caddy 或外网服务。
+- 依据下表中的原始 JSON，可用 `backend/.venv/bin/python -B tests/frames_report.py docs/evidence/review-20261215/{dayFinal,weekFinal}.json` 复核。采样使用本机 QA 窗口探针，隔离包测试完成后已移除临时入口。翻页包含操作停顿。重绘事件间隔不能证明物理屏幕稳定 60 fps。
+
+| 场景 | 回调数 | 时长 | 间隔中位数 | 间隔 P95 | 布局 P95 | 超过 100 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| [今日上下滚动 4 次](evidence/review-20261215/dayFinal.json) | 812 | 13.15 秒 | 15.458 ms | 15.480 ms | 0.520 ms | 0 |
+| [左右翻周 4 次](evidence/review-20261215/weekFinal.json) | 417 | 7.59 秒 | 15.462 ms | 15.466 ms | 0.997 ms | 8 |
+
+原模拟器的 default、qa、checks 已覆盖安装并逐一启动，最后打开 checks。各 59 个打包条目通过 HAP 标识、卡片、SQL 和已配置凭据检查。主包大小为 3,430,186 字节，SHA-256 为 `0941cafa0724c0743f7b616abb9d89cfc1d2882a1f431f4d734e867bb3652a7e`。验收包已移除。未覆盖原有三个客户端的私有配置，未手工清空原库。SDK 仍对异常处理、设备摘要能力和剪贴板权限给出提示，未新增常驻剪贴板读取权限。系统代理真实定时投递、完整读屏流程、真机签名和公网 TLS 尚未实测。
+
 ## 2026-12-14 · 草稿恢复、信息补全与分步规划
 
 使用现有 Mate 90 Pro 模拟器，在独立应用中录入合成数据。以下图片来自该次运行。测试完成后移除临时应用，已有主应用和两个调试副本分别增量更新。
