@@ -67,8 +67,13 @@ export class CancelHandle {
 }
 
 export function isImportStageId(value: string): boolean {
-  return value === 'RECOGNIZING' || value === 'UNDERSTANDING' ||
-    value === 'ORGANIZING' || value === 'PLANNING' || value === 'DONE'
+  return (
+    value === 'RECOGNIZING' ||
+    value === 'UNDERSTANDING' ||
+    value === 'ORGANIZING' ||
+    value === 'PLANNING' ||
+    value === 'DONE'
+  )
 }
 
 interface StreamFrame {
@@ -156,4 +161,51 @@ export class ImportStreamParser {
     if (!this.draft) throw Error('服务返回的数据格式有误，原内容已保留')
     return this.draft
   }
+}
+
+// UI strings are derived from the operation. Translations and streamed labels never select behavior.
+export type ImportActivity =
+  | 'IDLE'
+  | 'ANALYZING'
+  | 'SAVING_INPUT'
+  | 'STASHING'
+  | 'OPENING'
+  | 'DISCARDING'
+  | 'REVIEWING'
+  | 'IMPORTING'
+  | 'READING'
+  | 'CHECKING_TIME'
+  | 'READING_SOURCE'
+  | 'BREAKDOWN'
+  | 'PLANNING'
+  | 'ADJUSTING'
+  | 'EDITING'
+  | 'RESTORING'
+  | 'CONFIRMING'
+  | 'SAVING'
+
+const ACTIVITIES: Record<ImportActivity, string> = {
+  IDLE: '',
+  ANALYZING: '正在识别',
+  SAVING_INPUT: '正在保存输入',
+  STASHING: '暂存中',
+  OPENING: '正在打开草稿',
+  DISCARDING: '正在移除',
+  REVIEWING: '核对草稿',
+  IMPORTING: '正在整理日程',
+  READING: '正在读取日程',
+  CHECKING_TIME: '核对可用时间',
+  READING_SOURCE: '正在结合原文理解任务',
+  BREAKDOWN: '正在拆解任务和估时',
+  PLANNING: '正在规划各步时间',
+  ADJUSTING: '正在修改这份预览',
+  EDITING: '校验预览',
+  RESTORING: '恢复上一版',
+  CONFIRMING: '核对最新日程',
+  SAVING: '正在保存'
+}
+
+export function activityLabel(activity: ImportActivity, stage: string, elapsed: number): string {
+  if (activity === 'ANALYZING') return formatBusyLabel(stage || ACTIVITIES.ANALYZING, elapsed)
+  return ACTIVITIES[activity]
 }

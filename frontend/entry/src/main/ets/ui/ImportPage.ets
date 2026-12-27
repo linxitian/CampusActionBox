@@ -5,7 +5,7 @@ import { DraftRecord } from '../domain/State'
 import { titleFor, captionFor, detailFor } from '../domain/SavedDrafts'
 import { Model, uuid } from '../app/Model'
 import { ImportFlow } from '../app/ImportFlow'
-import { dateTime, parseTime, localInput } from '../domain/Views'
+import { dateTime, localInput } from '../domain/Views'
 import {
   BG, CARD, TEXT, INK, SUB, DANGER, TINT, LINE, Glyph, IconButton, PageBar, MainButton, EntryField,
 } from './Kit'
@@ -98,14 +98,6 @@ export struct ImportPage {
       this.flow.load()
     } catch(e){this.vm.failure(e as Error)}
   }
-  submit():void {
-    try {
-      const ref=this.reference.trim()?parseTime(this.reference,this.vm.zone):null
-      this.flow.input(this.flow.record.text,this.flow.record.images,ref)
-      this.flow.analyze()
-    } catch (e) {this.flow.error=(e as Error).message}
-  }
-
   @Builder
   photos() {
     Column({space:12}) {
@@ -228,7 +220,7 @@ export struct ImportPage {
           }
           MainButton({label:this.flow.busyLabel || (this.saving?'正在读取图片':this.flow.error?'重试识别':'开始识别'),
             loading:!!this.flow.busy || this.saving,active:!!this.flow.record.text.trim() || this.flow.record.images.length>0,
-            press:()=>this.submit()}).layoutWeight(1)
+            press:()=>this.flow.analyze()}).layoutWeight(1)
         }.width('100%')
       }.padding({left:20,right:20,top:8,bottom:12}).width('100%')
     }.width('100%').height('100%').backgroundColor(BG)

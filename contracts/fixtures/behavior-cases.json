@@ -1,0 +1,47 @@
+{
+  "notice": {
+    "published": "2026-11-29T15:00:00+08:00",
+    "imported": "2026-11-30T08:00:00+08:00",
+    "cases": [
+      {"text": "明天上午十点交作业", "day": "2026-11-30", "minute": 600, "deadline": false},
+      {"text": "明天上午十点前交作业", "day": "2026-11-30", "minute": 600, "deadline": true},
+      {"text": "下周一下午两点半取快递", "day": "2026-11-30", "minute": 870, "deadline": false}
+    ]
+  },
+  "lock": {
+    "request": {
+      "requestId": "locked-report", "baseRevision": 1, "reason": "ITEM_CHANGED", "affectedItemIds": ["report"],
+      "snapshot": {
+        "revision": 1, "now": "2026-11-30T08:00:00+08:00", "horizonEnd": "2026-11-30T12:00:00+08:00",
+        "preferences": {
+          "timezone": "Asia/Shanghai", "maxDailyTaskMinutes": 60, "breakMinutes": 0,
+          "minSessionMinutes": 15, "preferredSessionMinutes": 60, "preserveExistingPlans": true,
+          "rules": [{"weekday": 1, "localDate": null, "startMinute": 540, "endMinute": 720,
+            "kind": "AVAILABLE", "weight": 100, "reason": ""}]
+        },
+        "items": [{
+          "id": "report", "title": "交报告", "kind": "PROJECT", "description": "", "status": "PENDING",
+          "location": null, "relatedCourseId": null, "priority": 50, "prioritySource": "AUTO",
+          "estimatedMinutes": 60, "remainingMinutes": 60, "deadlineAt": null, "revision": 1,
+          "sessionPolicy": {"minMinutes": 15, "preferredMinutes": 60, "maxMinutes": 90, "splittable": true}
+        }],
+        "steps": [{
+          "id": "proof", "itemId": "report", "title": "校对", "description": "", "status": "PENDING",
+          "estimatedMinutes": 60, "remainingMinutes": 60, "deadlineAt": null, "revision": 1,
+          "sessionPolicy": {"minMinutes": 15, "preferredMinutes": 60, "maxMinutes": 90, "splittable": true}
+        }],
+        "blocks": [{
+          "id": "lock", "itemId": "report", "stepId": "proof", "startAt": "2026-11-30T09:00:00+08:00",
+          "endAt": "2026-11-30T10:00:00+08:00", "source": "USER", "mobility": "LOCKED", "status": "ACTIVE", "revision": 1
+        }],
+        "dependencies": [], "semesters": [], "courseRules": [], "courseExceptions": []
+      }
+    },
+    "cases": [
+      {"name": "before end", "itemDue": "2026-11-30T09:30:00+08:00", "missing": 60},
+      {"name": "step before end", "stepDue": "2026-11-30T09:30:00+08:00", "missing": 60},
+      {"name": "exact end", "itemDue": "2026-11-30T10:00:00+08:00", "missing": 0},
+      {"name": "extended", "stepDue": "2026-11-30T11:00:00+08:00", "missing": 0}
+    ]
+  }
+}

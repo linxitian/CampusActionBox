@@ -35,7 +35,7 @@ Thank you for your interest in contributing to **CampusActionBox**!
 ## Coding & Safety Guidelines
 
 - **Frontend (ArkTS / TypeScript)**: Follow the existing single-quote, no-semicolon, strict TypeScript style; avoid `Object.assign` in `.ets` files; never display internal enum/type names in user-facing UI copy.
-- **Backend (Python 3.12)**: Use `from __future__ import annotations`, strict Pydantic models, and keep CP-SAT solver / validator constraints symmetric with `frontend/entry/src/main/ets/domain/Planner.ts`.
+- **Backend (Python 3.12)**: Use `from __future__ import annotations` and strict Pydantic models. Keep the constraints in `scheduler/problem.py`, `constraints.py` and `validate.py` consistent with the device rules in `domain/PlanProblem.ts` and `PlanValidation.ts`. Add shared cases to [behavior-cases.json](contracts/fixtures/behavior-cases.json) when changing time or lock semantics.
 - **Secrets & Test Data**: Never commit `backend/.env`, `campus-client.json`, signing certificates, `.hap` artifacts, or real user databases. Keep all automated tests on synthetic fixtures or isolated QA bundles.
 
 ## Pull Request Checklist

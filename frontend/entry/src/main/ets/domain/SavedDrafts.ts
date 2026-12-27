@@ -1,11 +1,12 @@
+import type { Draft, Item } from './Contracts'
 import type { DraftRecord,State,RetainedStep } from './State'
 import {copy} from './State'
-import {draftItems,draftSteps,draftBlocks,previewRows} from './Draft'
+import {draftItems,draftSteps,draftBlocks,previewRows,onlyUntimed} from './Draft'
 import type {DiffRow} from './Draft'
 import {equal} from './Changes'
 import {dateTime} from './Views'
 import {ms,live} from './Time'
-import {timeHint} from './Pending'
+import {isTimePoint, needsInfo, pendingItems, timeHint} from './Pending'
 
 export function nonempty(d:DraftRecord):boolean {
   return !!(d.draft || d.text.trim() || d.images.length)
@@ -162,4 +163,50 @@ export function unusedImages(state:State,records:DraftRecord[],removed:DraftReco
     for(const path of [...record.images,...(record.lastInput?.images ?? [])])reserved.add(path)
   }
   return Array.from(new Set([...removed.images,...(removed.lastInput?.images ?? [])])).filter(p=>!reserved.has(p))
+}
+
+
+export function supplementItems(state: State, target: string | string[]): Item[] {
+  if (target === '') return pendingItems(state.schedule, state.options.hiddenPending)
+  const selected = new Set(Array.isArray(target) ? target : [target])
+  return state.schedule.items.filter(item => selected.has(item.id) && live(item.status) && !state.deleted[item.id])
+}
+
+export function acceptedPreview(state: State, record: DraftRecord, draft: Draft, now: number,
+                                remember: boolean, sentInstruction: boolean): DraftRecord {
+  const next = copy(record)
+  next.previous = remember ? next.draft : null
+  next.draft = draft
+  capturePreview(state, next, now)
+  if (sentInstruction) next.pendingInstruction = ''
+  next.lastInput = {text:next.text, images:next.images, referenceAt:next.referenceAt, hash:next.hash}
+  next.status = 'READY'
+  return next
+}
+
+export interface ConfirmationSummary {
+  description: string
+  message: string
+  route: string
+}
+
+export function confirmationSummary(state: State, record: DraftRecord, draft: Draft): ConfirmationSummary {
+  const items = draftItems(draft)
+  const count = items.length
+  const pending = items.filter(item => needsInfo(item) && !state.options.hiddenPending?.includes(item.id)).length
+  const pointsOnly = count > 0 && items.every(isTimePoint) && onlyUntimed(draft)
+  let description = '已更新日程'
+  if (pointsOnly && !record.supplement) description = '已将 ' + count + ' 项加入课表'
+  else if (count) {
+    description = (record.supplement ? '已更新 ' : '已保存 ') + count + ' 项'
+    if (pending) description += '，其中 ' + pending + ' 项信息待定'
+  }
+  const changes = savedRows(state, record).length
+  if (record.manualPlan) description = '已应用新的规划'
+  else if (changes) description += '，调整 ' + changes + ' 个时段'
+  const message = pending ? '已保存，' + pending + ' 项信息待定，补全后可完整生效。' : description
+  let route = ''
+  if (pending) route = 'untimed'
+  else if (pointsOnly && count === 1) route = 'point:' + items[0].id
+  return {description, message, route}
 }

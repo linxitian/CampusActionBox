@@ -169,24 +169,64 @@ export function assertDomain(s: Snapshot): void {
   }
 }
 
-// Preserve history and immutable appointments. A locked collision remains visible and consumes space.
+// The owner and its step both impose a hard deadline. A stale snapshot may still
+// describe the lock as active, so planning and persistence use the same check.
+export function lateLocks(s: Snapshot, now: number): Set<string> {
+  const locks = s.blocks.filter(b => b.mobility === 'LOCKED' && occupied(b) && ms(b.endAt) > now)
+  const invalid = new Set<string>()
+  if (!locks.length) return invalid
+  const items = new Map(s.items.map(item => [item.id, item.deadlineAt]))
+  const steps = new Map(s.steps.map(step => [step.id, step.deadlineAt]))
+  for (const block of locks) {
+    const due = items.get(block.itemId)
+    const stepDue = block.stepId ? steps.get(block.stepId) : null
+    const end = ms(block.endAt)
+    if ((due && end > ms(due)) || (stepDue && end > ms(stepDue))) invalid.add(block.id)
+  }
+  return invalid
+}
+
+// A relaxed deadline may rehabilitate a previously blocked lock. Recheck collisions
+// in the proposal before calculating any new work, without invalidating movable blocks.
+export function restoreDeadlineLocks(before: Snapshot, after: Snapshot, now: number): void {
+  if (!before.blocks.some(block => block.status === 'BLOCKED')) return
+  const previous = lateLocks(before, now)
+  if (!previous.size) return
+  const locks = after.blocks.filter(block => block.mobility === 'LOCKED' && occupied(block) && ms(block.endAt) > now)
+  const end = locks.reduce((last, block) => Math.max(last, ms(block.endAt)), now + DAY)
+  const busy = fixedOccupancy(after, now, end).concat(locks)
+  reconcileLocks(after, locks.filter(block => previous.has(block.id)), busy, now)
+}
+
+function fixedOccupancy(schedule: Snapshot, now: number, end: number): Block[] {
+  return schedule.blocks.filter(block => block.mobility === 'IMMUTABLE' && occupied(block))
+    .concat(courses(schedule, now, end))
+}
+
+function reconcileLocks(schedule: Snapshot, locks: Block[], busy: Block[], now: number): Set<string> {
+  const affected = new Set<string>()
+  const late = lateLocks(schedule, now)
+  for (const block of locks) {
+    const conflict = late.has(block.id) || busy.some(other => other !== block &&
+      overlaps(ms(other.startAt), ms(other.endAt), Math.max(now, ms(block.startAt)), ms(block.endAt)))
+    const status = conflict ? 'BLOCKED' : 'ACTIVE'
+    if (status !== block.status) {
+      block.status = status
+      affected.add(block.itemId)
+    }
+  }
+  return affected
+}
+
+// Preserve history and immutable appointments. A blocked lock still consumes space.
 export function protectCalendar(state: State, now: number): string[] {
   const s = state.schedule
   const candidates = s.blocks.filter(b => b.mobility !== 'IMMUTABLE' && occupied(b) && ms(b.endAt) > now)
   if (!candidates.length) return []
   const last = candidates.reduce((v, b) => Math.max(v, ms(b.endAt)), now + DAY)
-  const busy: Block[] = s.blocks.filter(b => b.mobility === 'IMMUTABLE' && occupied(b)).concat(courses(s, now, last))
-  const affected = new Set<string>()
-  const locks=candidates.filter(b => b.mobility === 'LOCKED')
-  for (const b of locks) {
-    const conflict = busy.concat(locks).some(x => x!==b && overlaps(ms(x.startAt), ms(x.endAt), Math.max(now,ms(b.startAt)), ms(b.endAt)))
-    const status = conflict ? 'BLOCKED' : 'ACTIVE'
-    if (status !== b.status) {
-      b.status = status
-      affected.add(b.itemId)
-    }
-  }
-  busy.push(...candidates.filter(b => b.mobility === 'LOCKED'))
+  const locks = candidates.filter(b => b.mobility === 'LOCKED')
+  const busy = fixedOccupancy(s, now, last).concat(locks)
+  const affected = reconcileLocks(s, locks, busy, now)
   for (const b of candidates.filter(b => b.mobility === 'MOVABLE')) {
     if (!busy.some(x => overlaps(ms(x.startAt), ms(x.endAt), Math.max(now,ms(b.startAt)), ms(b.endAt)))) continue
     if (ms(b.startAt) < now) {

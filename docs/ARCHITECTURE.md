@@ -46,5 +46,20 @@ CommandBus → application services → Domain engines
 ## 后端实现
 FastAPI 负责 API、错误映射、请求约束；模型适配层支持可替换多模态供应商及明确测试替身，结构化输出经 Pydantic 和业务校验，有限修复。图片方向/尺寸/MIME 校验、临时文件及时清理。CP-SAT 不调用 LLM 决定硬约束，真实占用由程序计算，返回合法差分和未安排原因。同步 HTTP 为首选；不伪造精确流式进度，后续需要时再扩展协议。服务端不直接写客户端数据。安全：最小快照、HTTPS、上传限制、限流、日志脱敏、模型输入不可信、防提示注入、短期访问令牌；正式公网部署前明确认证方式。模型数据保留政策及成本需实测/核实。
 
+## 草稿与排程的代码入口
+
+| 修改目标 | 实现位置 | 需要保留的行为 |
+|---|---|---|
+| 初次识别 | `backend/campus/ai/draft_import.py`、`partial.py` | 保留原文证据，区分时间点、时段和缺少日期的事项 |
+| 多轮修改 | `drafts.py`、`batch.py`、`item_edits.py`、`course_edits.py`、`steps.py` | 以本轮开始时的序号定位对象，校验版本和依赖后返回新草稿 |
+| 日期和临时作息 | `draft_time.py`、`draft_windows.py` | 用原通知的日期解析相对时间，只在有明确依据时调整可执行窗口 |
+| 草稿操作与预览 | `draft_ops.py`、`draft_projection.py`、客户端 `domain/Draft.ts` | 在快照副本上合并变更，确认时重新检查正式数据 |
+| 客户端导入 | `app/ImportFlow.ets`、`data/DraftSession.ts`、`domain/SavedDrafts.ts` | 页面状态与草稿持久化分离，保存期间继续输入也要保留新内容 |
+| 客户端识别与规划 | `domain/ImportRequests.ts`、`ImportProgress.ts`、`RawNotice.ts`、`DraftPlanner.ts` | 按操作状态处理取消和回复，旧请求无法覆盖当前草稿 |
+| 服务端排程 | `backend/campus/scheduler/problem.py`、`constraints.py`、`solver.py`、`validate.py` | 依次构建问题、建立 CP-SAT 约束、求解并独立校验 |
+| 设备排程 | `domain/PlanProblem.ts`、`LocalPlanner.ts`、`PlanValidation.ts`、`Planner.ts` | 离线求解与在线结果使用相同的端侧校验，应用时复核最新时间与版本 |
+
+客户端相对路径以 `frontend/entry/src/main/ets/` 为起点。调用方仍可从 `ai/drafts.py` 和 `domain/Planner.ts` 使用原有入口。跨端时间规则的合成样本见 [behavior-cases.json](../contracts/fixtures/behavior-cases.json)。
+
 ## 目录建议
 frontend/ 为现有工具链创建的原生工程与本地数据库；backend/ 为 FastAPI 应用（api、schemas、ai/providers、recognition、breakdown、estimation、refinement、scheduler、services、tests）；contracts/ 为规范、样本与生成器；docs/ 为需求、UI、算法、测试；design/ 为原设计图及 tokens；deploy/ 为部署说明。不要覆盖本机已有项目或擅自重装开发环境。

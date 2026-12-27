@@ -326,7 +326,7 @@ export struct Plan {
         }.width('100%').padding({left:20,right:20,bottom:24})
       }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
       if (this.options.length || this.readyCount) {
-        MainButton({label:this.flow.busy || '生成规划预览',loading:!!this.flow.busy,
+        MainButton({label:this.flow.busyLabel || '生成规划预览',loading:!!this.flow.busy,
           active:!!this.readyCount || !!this.included.length,press:()=>this.propose(this.included,this.wish)}).padding(16)
       }
     }.width('100%').height('100%').backgroundColor(BG)

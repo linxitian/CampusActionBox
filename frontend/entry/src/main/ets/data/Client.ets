@@ -5,6 +5,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit'
 import { util } from '@kit.ArkTS'
 import { Capabilities, ChatTurn, BreakdownRequest, BreakdownResult, Item, Draft, PlanRequest, PlanResult, Preferences, PreferenceRequest,
   PreferenceResult, RefineRequest, Snapshot, TextInput, Error as WireError } from '../domain/Contracts'
+import { ImportClient } from '../domain/ImportRequests'
 import { retryDelay } from './Retry'
 import { matches } from '../domain/Shapes'
 import { CancelHandle, ImportStage, ImportStreamParser } from '../domain/ImportProgress'
@@ -49,7 +50,7 @@ function mimeOf(buffer:ArrayBuffer):string {
   throw Error('请选择 PNG、JPEG 或 WebP 截图')
 }
 
-export class Client {
+export class Client implements ImportClient {
   private dir:string=''
   private base:string=''
   private token:string=''

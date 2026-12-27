@@ -1,11 +1,11 @@
-import type { Item, Step, PendingCourse, Draft, UpsertStep } from './Contracts'
+import type { Block, Item, Step, PendingCourse, Draft, UpsertStep } from './Contracts'
 import type { State } from './State'
 import { policy, newBlock } from './State'
 import { draftItems,draftRules,draftSteps,draftBlocks,editDependencies } from './Draft'
 import { removeStep } from './Lifecycle'
 import { requireRule, pruneCourseExceptions } from './Rules'
 import { bindSlot, previewTerms } from './Pending'
-import { at, hm, iso, live, occupied, ms, inDay } from './Time'
+import { at, hm, iso, live, occupied, ms, inDay, MINUTE } from './Time'
 import { parseTime,parseHM,localInput } from './Views'
 
 export interface Fields {
@@ -159,6 +159,49 @@ export function splitMinutes(steps:Step[],value:number):void {
   })
 }
 
+function saveAppointment(blocks: Block[], item: Item, fields: Fields, newId: string,
+  now: number, zone: string, draft?: Draft): void {
+  const intervals = draft ? draftBlocks(draft, item.id) : blocks
+  const old = intervals.find(block => block.itemId === item.id && occupied(block))
+  const start = fields.start.trim()
+  const end = fields.end.trim()
+  const day = start.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
+  const clock = start.slice(day.length).trim()
+  const from = clock ? parseHM(clock) : null
+  const to = end && !end.includes('-') ? (end === '24:00' ? 1440 : parseHM(end)) : null
+  const minutes = item.pendingTime?.minutes ?? null
+
+  if (old) requireRule(day && from !== null, '请保留开始日期和时间')
+  if (!day || from === null || (!end && !minutes)) {
+    if (day) at(day, 0, zone)
+    requireRule(!end || to !== null, '只需填写结束钟点，或补全开始时间')
+    if (old && draft) {
+      // Removing a new proposal must not allow a draft to delete an existing immutable block.
+      requireRule(!blocks.some(b => b.itemId === item.id && occupied(b)), '请在事项详情中修改已有固定时段')
+      draft.operations = draft.operations.filter(op =>
+        !(op.op === 'UPSERT_BLOCK' && 'value' in op && op.value.id === old.id))
+    } else if (old) {
+      old.status = 'INVALIDATED'
+    }
+    item.pendingTime = {localDate:day || null, startMinute:from, endMinute:to,
+      minutes:to === null ? minutes : null, relativeDay:day ? null : item.pendingTime?.relativeDay ?? null}
+    return
+  }
+  const startAt = parseTime(start, zone)
+  const endAt = to !== null ? at(to < from ? inDay(day, 1) : day, to, zone) :
+    end ? parseTime(end, zone) : startAt + (minutes ?? 0) * MINUTE
+  requireRule(startAt < endAt && (!draft || endAt > now), '请填写有效的起止时间')
+  if (old) {
+    old.startAt = iso(startAt)
+    old.endAt = iso(endAt)
+  } else {
+    const block = newBlock(newId, item, startAt, endAt)
+    if (draft) draft.operations.push({op:'UPSERT_BLOCK', value:block, expectedRevision:null})
+    else blocks.push(block)
+  }
+  delete item.pendingTime
+}
+
 export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft):void {
   const s=state.schedule,p=s.preferences
   const item=(d?draftItems(d):s.items).find(i=>i.id===f.id)
@@ -197,30 +240,7 @@ export function saveFields(state:State,f:Fields,newId:string,now:number,d?:Draft
       (item.pendingCourses?.length ?? 0)<=1)item.location=f.location.trim() || null
     item.reminderMinutes=f.lead.trim()?numberField(f.lead,-1,43200,'提醒提前量'):null
     if (item.kind==='FIXED') {
-      const old=(d?draftBlocks(d,item.id):s.blocks).find(b=>b.itemId===item.id && occupied(b))
-      const start=f.start.trim(),end=f.end.trim()
-      const day=start.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
-      const clock=start.slice(day.length).trim()
-      const from=clock?parseHM(clock):null
-      const to=end && !end.includes('-')?(end==='24:00'?1440:parseHM(end)):null
-      if(!old && (!day || from===null || !end && !item.pendingTime?.minutes)) {
-        if(day) at(day,0,p.timezone)
-        requireRule(!end || to!==null,'只需填写结束钟点，或补全开始时间')
-        item.pendingTime={localDate:day||null,startMinute:from,endMinute:to,
-          minutes:to===null?item.pendingTime?.minutes ?? null:null,relativeDay:day?null:item.pendingTime?.relativeDay ?? null}
-      } else {
-        const a=parseTime(start,p.timezone)
-        const z=to!==null?at(from!==null && to<from?inDay(day,1):day,to,p.timezone):end?parseTime(end,p.timezone):
-          a+item.pendingTime!.minutes!*60000
-        requireRule(a<z && (!d || z>now),'请填写有效的起止时间')
-        if (old) {old.startAt=iso(a);old.endAt=iso(z)}
-        else {
-          const b=newBlock(newId,item,a,z)
-          if (d) d.operations.push({op:'UPSERT_BLOCK',value:b,expectedRevision:null})
-          else s.blocks.push(b)
-        }
-        delete item.pendingTime
-      }
+      saveAppointment(s.blocks, item, f, newId, now, p.timezone, d)
     } else if (item.kind==='COURSE') {
       const term=previewTerms(s,d).find(t=>t.id===f.term)
       const r=(d?draftRules(d,item.id):s.courseRules).find(r=>r.id===f.ruleId && r.itemId===item.id)

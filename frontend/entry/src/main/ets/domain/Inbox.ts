@@ -62,7 +62,7 @@ export function inbox(state:State,drafts:DraftRecord[],changes:Change[],now:numb
       put('late:'+i.id+':'+i.deadlineAt,i.title,'截止时间已过，请更新进度或截止日期',ms(i.deadlineAt),true,'detail',i.id)
   }
   for (const b of state.schedule.blocks.filter(b=>b.status==='BLOCKED')) {
-    put('lock:'+b.id+':'+b.revision,items.get(b.itemId)?.title ?? '锁定时段','锁定时间与其他安排或前置步骤冲突，请核对',
+    put('lock:'+b.id+':'+b.revision,items.get(b.itemId)?.title ?? '锁定时段','请核对锁定时间与截止时间、其他安排或前置步骤的冲突',
         ms(b.startAt),true,'detail',b.itemId,b.id)
   }
   for (const d of drafts) {

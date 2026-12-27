@@ -423,7 +423,7 @@ export struct Preview {
         Row({space:8}) {
           Button('取消').width(80).height(50).borderRadius(16).fontColor(INK).backgroundColor(TINT)
             .enabled(!this.flow.busy).onClick(()=>this.flow.discard())
-          MainButton({label:this.flow.busy || (this.talking?'查看更新的预览':this.flow.needsReview?'更新预览':this.flow.record.supplement?'保存调整':this.flow.record.manualPlan?'应用规划':this.flow.record.repeatedSource?'另存一份':'确认导入'),
+          MainButton({label:this.flow.busyLabel || (this.talking?'查看更新的预览':this.flow.needsReview?'更新预览':this.flow.record.supplement?'保存调整':this.flow.record.manualPlan?'应用规划':this.flow.record.repeatedSource?'另存一份':'确认导入'),
             loading:!!this.flow.busy,active:this.talking || !this.flow.blocked && (this.flow.needsReview || onlyUntimed(this.viewDraft) || !!this.viewDraft.planDeferred || !!this.flow.draft?.plan) &&
               (!!this.flow.draft?.operations.length || !!this.flow.draft?.plan?.operations.length),
             press:()=>{if(this.talking)this.talking=false;else this.flow.confirm()}}).layoutWeight(1)

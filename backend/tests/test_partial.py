@@ -812,3 +812,45 @@ def test_refine_unsplittable_propagates_and_raises_session_cap(plan):
     sol_b = solve(initial_request(s, merged_step, "merge-step"))
     assert sol_b.unscheduled == []
     assert len([o for o in sol_b.operations if o.block.stepId == step2_b.id]) == 1
+
+
+def test_fill_missing_task_budget_respects_existing_work_and_explicit_override(plan):
+    s = empty(plan)
+    d = preview(
+        s,
+        [
+            Finding(kind="FLEXIBLE", title="写报告", evidence="写报告用 90 分钟", minutes=90),
+            Finding(kind="FLEXIBLE", title="打印资料", evidence="打印资料"),
+        ],
+    )
+    batch = {"scope": "TASKS", "minutes": 30}
+    after = patch(d, s, {"batch": batch}, "所有没填用时的任务都补成30分钟")
+    assert [(i.estimatedMinutes, i.remainingMinutes) for i in values(after, "ITEM")] == [
+        (90, 90),
+        (30, 30),
+    ]
+    assert [i.estimatedMinutes for i in values(d, "ITEM")] == [90, None]
+    replaced = patch(after, s, {"batch": dict(batch, onlyMissing=False)}, "所有任务统一改成30分钟")
+    assert [i.estimatedMinutes for i in values(replaced, "ITEM")] == [30, 30]
+
+
+def test_fill_missing_course_reminder_keeps_zero_and_disabled(plan):
+    s = empty(plan)
+    d = preview(
+        s,
+        [
+            Finding(
+                kind="COURSE",
+                title=name,
+                evidence=name,
+                weekday=index,
+                startPeriod=1,
+                endPeriod=1,
+                reminderMinutes=lead,
+            )
+            for index, (name, lead) in enumerate([("代数", 0), ("历史", None), ("英语", -1)], 1)
+        ],
+    )
+    change = {"allCourses": {"onlyMissing": True, "reminderMinutes": 15}}
+    after = patch(d, s, change, "所有没填提醒的课程统一提前15分钟提醒")
+    assert [i.reminderMinutes for i in values(after, "ITEM")] == [0, 15, -1]
